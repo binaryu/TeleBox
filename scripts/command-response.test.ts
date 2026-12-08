@@ -9,14 +9,11 @@ import bigInt from "big-integer";
 import { Api } from "teleproto";
 import { RPCError } from "teleproto/errors";
 import type { SendMessageParams } from "teleproto/client/messages";
-import { installMessageBehaviour } from "teleproto/tl/custom/message";
 import { bufferCommandResponse, getCommandDeleteMs, isCommandResponse } from "../src/utils/commandResponse";
 import { registerRuntimeAccess } from "../src/utils/runtimeAccess";
 import { runCommandTask, stopCommandTasks } from "../src/utils/commandTasks";
 import { callModel } from "../src/utils/agentProvider";
 import type { TeleBoxRuntime } from "../src/utils/runtimeManager";
-
-installMessageBehaviour();
 
 function fixture(rejectSend?: (options: SendMessageParams) => void) {
   const peer = new Api.InputPeerChannel({ channelId: bigInt(200), accessHash: bigInt(300) });
