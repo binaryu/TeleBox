@@ -944,7 +944,7 @@ TB_LISTENER_HANDLE_EDITED="sudo sure"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TeleBoxOrg/TeleBox.git"
+    "url": "git+https://github.com/binaryu/TeleBox.git"
   },
   "license": "LGPL-2.1-only",
   "dependencies": {
