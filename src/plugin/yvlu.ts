@@ -331,39 +331,29 @@ const helpText = [
   "<b>🎨 YVLU 纯本地语录贴纸生成器</b>",
   "",
   "<b>1. 生成语录（需回复一条消息）</b>",
-  `• <code>${mainPrefix}yvlu [数量]</code> - 生成连续 1–5 条消息语录`,
-  `• <code>${mainPrefix}yvlu pick 1,6,8</code> - 从回复消息起向后跳选（1–100 内最多 5 条）`,
-  `• <code>${mainPrefix}yvlu r [数量]</code> - 连同被回复的引用内容一并渲染`,
-  `• <code>${mainPrefix}yvlu &lt;自定义文字&gt;</code> - 覆盖首条消息文本`,
-  `• <code>${mainPrefix}yvlu name 名字 [文字]</code> - 自定义首条发送者名字`,
-  `• <code>${mainPrefix}yvlu tag 标签 [文字]</code> - 自定义首条群标签`,
-  `• <code>${mainPrefix}yvlu as 名字 | 标签 [文字]</code> - 同时自定义名字、标签与文字`,
+  `• <code>${mainPrefix}y [数量]</code> - 生成连续 1–5 条消息语录`,
+  `• <code>${mainPrefix}y pick 1,6,8</code> - 从回复消息起向后跳选（1–100 内最多 5 条）`,
+  `• <code>${mainPrefix}y r [数量]</code> - 连同被回复的引用内容一并渲染`,
+  `• <code>${mainPrefix}y &lt;自定义文字&gt;</code> - 覆盖首条消息文本`,
+  `• <code>${mainPrefix}y name 名字 [文字]</code> - 自定义首条发送者名字`,
+  `• <code>${mainPrefix}y tag 标签 [文字]</code> - 自定义首条群标签`,
+  `• <code>${mainPrefix}y as 名字 | 标签 [文字]</code> - 同时自定义名字、标签与文字`,
   "",
   "<b>2. 贴纸包与外观</b>",
-  `• <code>${mainPrefix}yvlu s</code> - 回复贴纸或图片，添加到个人贴纸包`,
-  `• <code>${mainPrefix}yvlu config sticker &lt;简称&gt;</code> - 设置贴纸包 ShortName`,
-  `• <code>${mainPrefix}yvlu theme dark|light</code> - 切换深色/浅色主题`,
-  `• <code>${mainPrefix}yvlu progress on|off</code> - 切换生成中提示`,
-  `• <code>${mainPrefix}yvlu config</code> - 查看当前配置`,
+  `• <code>${mainPrefix}y s</code> - 回复贴纸或图片，添加到个人贴纸包`,
+  `• <code>${mainPrefix}y config sticker &lt;简称&gt;</code> - 设置贴纸包 ShortName`,
+  `• <code>${mainPrefix}y theme dark|light</code> - 切换深色/浅色主题`,
+  `• <code>${mainPrefix}y progress on|off</code> - 切换生成中提示`,
+  `• <code>${mainPrefix}y config</code> - 查看当前配置`,
 ].join("\n");
 
 class YvluPlugin extends Plugin {
   description = helpText;
-  commandTasks = { yvlu: { timeoutMs: 60_000 } };
+  commandTasks = { y: { timeoutMs: 60_000 } };
 
   private config: YvluConfig = { stickerSetShortName: "", theme: "dark", showProgress: false };
   private configPath = "";
   private readonly customEmojiCache = new Map<string, Buffer>();
-
-  async onLoad(): Promise<void> {
-    const dir = createDirectoryInAssets("yvlu");
-    this.configPath = path.join(dir, "config.json");
-    if (!fs.existsSync(this.configPath)) {
-      this.saveConfig();
-      return;
-    }
-    this.loadConfig();
-  }
 
   private loadConfig(): void {
     try {
@@ -390,7 +380,7 @@ class YvluPlugin extends Plugin {
   }
 
   cmdHandlers: Record<string, (msg: Api.Message, trigger?: Api.Message) => Promise<void>> = {
-    yvlu: async (msg: Api.Message, trigger?: Api.Message) => {
+    y: async (msg: Api.Message, trigger?: Api.Message) => {
       const rawText = (msg.message || "").trim();
       const args = rawText.split(/\s+/);
       const subCmd = args[1]?.toLowerCase();
@@ -429,9 +419,9 @@ class YvluPlugin extends Plugin {
         `<b>贴纸包名称:</b> <code>${htmlEscape(shortName || "(未设置)")}</code>`,
         shortName ? `<b>贴纸包链接:</b> t.me/addstickers/${htmlEscape(shortName)}` : "",
         "",
-        `<code>${mainPrefix}yvlu config sticker 名称</code>`,
-        `<code>${mainPrefix}yvlu theme dark|light</code>`,
-        `<code>${mainPrefix}yvlu progress on|off</code>`,
+        `<code>${mainPrefix}y config sticker 名称</code>`,
+        `<code>${mainPrefix}y theme dark|light</code>`,
+        `<code>${mainPrefix}y progress on|off</code>`,
       ].filter(Boolean);
       await msg.edit({ text: lines.join("\n"), parseMode: "html" });
       return;
@@ -441,7 +431,7 @@ class YvluPlugin extends Plugin {
     if (sub === "theme") {
       const value = args[1]?.toLowerCase();
       if (value !== "dark" && value !== "light") {
-        await msg.edit({ text: `用法：<code>${mainPrefix}yvlu theme dark|light</code>`, parseMode: "html" });
+        await msg.edit({ text: `用法：<code>${mainPrefix}y theme dark|light</code>`, parseMode: "html" });
         return;
       }
       this.config.theme = value;
@@ -453,7 +443,7 @@ class YvluPlugin extends Plugin {
     if (sub === "progress") {
       const value = args[1]?.toLowerCase();
       if (value !== "on" && value !== "off") {
-        await msg.edit({ text: `用法：<code>${mainPrefix}yvlu progress on|off</code>`, parseMode: "html" });
+        await msg.edit({ text: `用法：<code>${mainPrefix}y progress on|off</code>`, parseMode: "html" });
         return;
       }
       this.config.showProgress = value === "on";
@@ -465,7 +455,7 @@ class YvluPlugin extends Plugin {
     if (sub === "sticker" || sub === "stickerset" || sub === "set") {
       const shortName = args.slice(1).join("_").trim();
       if (!shortName) {
-        await msg.edit({ text: `用法：<code>${mainPrefix}yvlu config sticker 贴纸包简称</code>`, parseMode: "html" });
+        await msg.edit({ text: `用法：<code>${mainPrefix}y config sticker 贴纸包简称</code>`, parseMode: "html" });
         return;
       }
       if (!/^[a-zA-Z0-9_]{1,64}$/.test(shortName)) {
@@ -584,7 +574,7 @@ class YvluPlugin extends Plugin {
 
     try {
       if (subCmd === "pick") {
-        if (args.length !== 3) throw new Error(`用法：${mainPrefix}yvlu pick 1,6,8（序号之间用逗号，不加空格）`);
+        if (args.length !== 3) throw new Error(`用法：${mainPrefix}y pick 1,6,8（序号之间用逗号，不加空格）`);
         pickPositions = parsePickPositions(args[2]);
         count = pickPositions[pickPositions.length - 1];
       } else if (subCmd === "name" || subCmd === "tag" || subCmd === "as") {
@@ -599,7 +589,7 @@ class YvluPlugin extends Plugin {
           customText = parsed.text;
         } else {
           const sep = value.indexOf("|");
-          if (sep < 0) throw new Error(`用法：${mainPrefix}yvlu as 名字 | 标签 [自定义文字]`);
+          if (sep < 0) throw new Error(`用法：${mainPrefix}y as 名字 | 标签 [自定义文字]`);
           customName = parseQuoteOverride(value.slice(0, sep), "名字");
           const parsed = parseOverrideAndText(value.slice(sep + 1), "标签");
           customTag = parsed.override;
@@ -803,7 +793,7 @@ class YvluPlugin extends Plugin {
     const shortName = this.config.stickerSetShortName.trim();
     if (!shortName) {
       await msg.edit({
-        text: `❌ 未配置贴纸包！请先执行 <code>${mainPrefix}yvlu config sticker &lt;简称&gt;</code>`,
+        text: `❌ 未配置贴纸包！请先执行 <code>${mainPrefix}y config sticker &lt;简称&gt;</code>`,
         parseMode: "html",
       });
       return;

@@ -135,18 +135,19 @@ const NAME_COLORS_DARK = ["#ff8882", "#ffd06b", "#b694f6", "#7be085", "#6be0dd",
 const NAME_COLORS_LIGHT = ["#d64541", "#c97a16", "#7b4fe0", "#229a47", "#14999b", "#1d74d6", "#c43f8e"];
 
 const STICKER_MAX_WIDTH = 512;
-const AVATAR_SIZE = 44;
-const AVATAR_GAP = 10;
+const AVATAR_SIZE = 60;
+const AVATAR_GAP = 12;
 const BUBBLE_X = AVATAR_SIZE + AVATAR_GAP;
 const MAX_BUBBLE_WIDTH = STICKER_MAX_WIDTH - BUBBLE_X;
-const PAD_X = 16;
-const PAD_Y = 12;
+const PAD_X = 22;
+const PAD_Y = 16;
 const MAX_CONTENT_WIDTH = MAX_BUBBLE_WIDTH - PAD_X * 2;
-const NAME_FONT_SIZE = 16;
-const BODY_FONT_SIZE = 18;
-const BODY_LINE_HEIGHT = 25;
-const REPLY_FONT_SIZE = 14;
-const REPLY_LINE_HEIGHT = 18;
+const NAME_FONT_SIZE = 23;
+const BODY_FONT_SIZE = 28;
+const BODY_LINE_HEIGHT = 38;
+const REPLY_FONT_SIZE = 20;
+const REPLY_LINE_HEIGHT = 27;
+const TAG_FONT_SIZE = 18;
 
 const CJK_OR_FULLWIDTH_RE = /[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE10-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6]/;
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
@@ -523,7 +524,7 @@ async function prepareAvatar(avatar: Buffer | undefined, sender: QuoteSender, th
   const svg = Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR_SIZE}" height="${AVATAR_SIZE}">` +
       `<circle cx="${AVATAR_SIZE / 2}" cy="${AVATAR_SIZE / 2}" r="${AVATAR_SIZE / 2}" fill="${bg}"/>` +
-      `<text x="${AVATAR_SIZE / 2}" y="${AVATAR_SIZE / 2 + 7}" text-anchor="middle" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="20" font-weight="700" fill="#ffffff">${escapeXml(label)}</text>` +
+      `<text x="${AVATAR_SIZE / 2}" y="${AVATAR_SIZE / 2 + 10}" text-anchor="middle" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="28" font-weight="700" fill="#ffffff">${escapeXml(label)}</text>` +
     `</svg>`
   );
   return sharp(svg).png().toBuffer();
@@ -600,7 +601,7 @@ export async function renderQuoteSticker(
 
     return sharp(combined)
       .resize(STICKER_MAX_WIDTH, STICKER_MAX_WIDTH, { fit: "inside", withoutEnlargement: true })
-      .webp({ quality: 92, alphaQuality: 95 })
+      .webp({ lossless: true, effort: 4 })
       .toBuffer();
   }
 
@@ -644,13 +645,13 @@ export async function renderQuoteSticker(
     const nameText = m.showAvatar ? (m.sender.name || [m.sender.firstName, m.sender.lastName].filter(Boolean).join(" ") || "Unknown") : "";
     const nameWidth = nameText ? measureString(nameText, NAME_FONT_SIZE, true, false) : 0;
     const tagText = m.showAvatar ? m.sender.senderTag : undefined;
-    const tagWidth = tagText ? measureString(tagText, 13, false, false) + 12 : 0;
+    const tagWidth = tagText ? measureString(tagText, TAG_FONT_SIZE, false, false) + 14 : 0;
 
     let replyName: string | undefined;
     let replyTextLines: MeasuredLine[] = [];
     if (m.reply && (m.reply.text || m.reply.name)) {
       replyName = m.reply.name || "Unknown";
-      const wrappedReply = layoutTextLines(m.reply.text || "", m.reply.entities ?? [], REPLY_FONT_SIZE, MAX_CONTENT_WIDTH - 14);
+      const wrappedReply = layoutTextLines(m.reply.text || "", m.reply.entities ?? [], REPLY_FONT_SIZE, MAX_CONTENT_WIDTH - 16);
       replyTextLines = wrappedReply.slice(0, 1);
       if (wrappedReply.length > 1 && replyTextLines[0]) {
         replyTextLines[0].segments.push({
@@ -667,19 +668,19 @@ export async function renderQuoteSticker(
     collectEmojis(bodyLines);
     collectEmojis(replyTextLines);
 
-    const headerWidth = m.showAvatar ? nameWidth + (tagWidth ? 10 + tagWidth : 0) : 0;
+    const headerWidth = m.showAvatar ? nameWidth + (tagWidth ? 12 + tagWidth : 0) : 0;
     const replyWidth = replyName
-      ? Math.max(measureString(replyName, REPLY_FONT_SIZE, true, false), replyTextLines[0]?.width ?? 0) + 16
+      ? Math.max(measureString(replyName, REPLY_FONT_SIZE, true, false), replyTextLines[0]?.width ?? 0) + 20
       : 0;
     const bodyMaxWidth = bodyLines.reduce((max, l) => Math.max(max, l.width), 0);
     const mediaW = mediaObj?.width ?? 0;
-    const contentWidth = Math.min(MAX_CONTENT_WIDTH, Math.max(headerWidth, replyWidth, bodyMaxWidth, mediaW, 72));
-    const bubbleWidth = Math.max(120, Math.ceil(contentWidth + PAD_X * 2));
+    const contentWidth = Math.min(MAX_CONTENT_WIDTH, Math.max(headerWidth, replyWidth, bodyMaxWidth, mediaW, 216));
+    const bubbleWidth = Math.max(260, Math.ceil(contentWidth + PAD_X * 2));
 
     let bubbleHeight = PAD_Y * 2;
-    if (m.showAvatar) bubbleHeight += NAME_FONT_SIZE + 6;
-    if (replyName) bubbleHeight += 42 + (mediaObj || bodyLines.length ? 8 : 0);
-    if (mediaObj) bubbleHeight += mediaObj.height + (bodyLines.length ? 8 : 0);
+    if (m.showAvatar) bubbleHeight += NAME_FONT_SIZE + 8;
+    if (replyName) bubbleHeight += 54 + (mediaObj || bodyLines.length ? 10 : 0);
+    if (mediaObj) bubbleHeight += mediaObj.height + (bodyLines.length ? 10 : 0);
     if (bodyLines.length > 0) bubbleHeight += bodyLines.length * BODY_LINE_HEIGHT;
     if (!m.showAvatar && !replyName && !mediaObj && bodyLines.length === 0) {
       bubbleHeight += BODY_LINE_HEIGHT;
@@ -830,7 +831,7 @@ export async function renderQuoteSticker(
     }
 
     svgParts.push(
-      `<rect x="${bx}" y="${by}" width="${b.bubbleWidth}" height="${b.bubbleHeight}" rx="16" ry="16" fill="${palette.bubbleBg}"/>`
+      `<rect x="${bx}" y="${by}" width="${b.bubbleWidth}" height="${b.bubbleHeight}" rx="20" ry="20" fill="${palette.bubbleBg}"/>`
     );
 
     let y = by + PAD_Y;
@@ -847,26 +848,26 @@ export async function renderQuoteSticker(
           : palette.tagMember;
         const tagX = bx + b.bubbleWidth - PAD_X;
         svgParts.push(
-          `<text x="${tagX}" y="${y + NAME_FONT_SIZE}" text-anchor="end" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="13" font-weight="500" fill="${tagColor}">${escapeXml(b.tagText)}</text>`
+          `<text x="${tagX}" y="${y + NAME_FONT_SIZE}" text-anchor="end" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="${TAG_FONT_SIZE}" font-weight="500" fill="${tagColor}">${escapeXml(b.tagText)}</text>`
         );
       }
-      y += NAME_FONT_SIZE + 6;
+      y += NAME_FONT_SIZE + 8;
     }
 
     if (b.replyName) {
       const replyW = b.bubbleWidth - PAD_X * 2;
       svgParts.push(
-        `<rect x="${innerX}" y="${y}" width="${replyW}" height="40" rx="6" fill="${palette.replyBg}"/>` +
-        `<rect x="${innerX}" y="${y}" width="3" height="40" rx="1.5" fill="${palette.replyAccent}"/>` +
-        `<text x="${innerX + 10}" y="${y + 15}" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="13" font-weight="700" fill="${palette.replyAccent}">${escapeXml(b.replyName)}</text>`
+        `<rect x="${innerX}" y="${y}" width="${replyW}" height="52" rx="8" fill="${palette.replyBg}"/>` +
+        `<rect x="${innerX}" y="${y}" width="4" height="52" rx="2" fill="${palette.replyAccent}"/>` +
+        `<text x="${innerX + 12}" y="${y + 20}" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="${palette.replyAccent}">${escapeXml(b.replyName)}</text>`
       );
-      renderLines(b.replyTextLines, innerX + 10, y + 18, REPLY_FONT_SIZE, REPLY_LINE_HEIGHT, palette.text);
-      y += 42 + (b.mediaObj || b.bodyLines.length ? 8 : 0);
+      renderLines(b.replyTextLines, innerX + 12, y + 24, REPLY_FONT_SIZE, REPLY_LINE_HEIGHT, palette.text);
+      y += 54 + (b.mediaObj || b.bodyLines.length ? 10 : 0);
     }
 
     if (b.mediaObj) {
       pushComposite(b.mediaObj.png, innerX, y, b.mediaObj.width, b.mediaObj.height);
-      y += b.mediaObj.height + (b.bodyLines.length ? 8 : 0);
+      y += b.mediaObj.height + (b.bodyLines.length ? 10 : 0);
     }
 
     if (b.bodyLines.length > 0) {
@@ -883,8 +884,11 @@ export async function renderQuoteSticker(
     ? await sharp(basePng).composite(composites).png().toBuffer()
     : basePng;
 
-  return sharp(composed)
-    .resize(STICKER_MAX_WIDTH, STICKER_MAX_WIDTH, { fit: "inside", withoutEnlargement: true })
-    .webp({ quality: 92, alphaQuality: 95 })
-    .toBuffer();
+  const pipeline = sharp(composed).resize(STICKER_MAX_WIDTH, STICKER_MAX_WIDTH, {
+    fit: "inside",
+    withoutEnlargement: true,
+  });
+  const lossless = await pipeline.clone().webp({ lossless: true, effort: 4 }).toBuffer();
+  if (lossless.length <= 480 * 1024) return lossless;
+  return pipeline.webp({ quality: 92, alphaQuality: 95 }).toBuffer();
 }
