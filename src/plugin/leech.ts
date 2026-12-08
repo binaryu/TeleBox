@@ -7,6 +7,7 @@ import { LeechService } from "@utils/leech/leechService";
 import { StructuredLeechLogger, createLeechActionId } from "@utils/leech/structuredLogger";
 import { parseLeechDateRange } from "@utils/leech/dateRange";
 import { htmlEscape } from "@utils/htmlEscape";
+import { getCommandSignal } from "@utils/commandTasks";
 
 const mainPrefix = getPrefixes()[0] || ".";
 
@@ -116,6 +117,7 @@ const helpText = `<b>TeleBox Leech V1</b>
 
 class LeechPlugin extends Plugin {
   description = helpText;
+  commandTasks = { leech: {} };
 
   cmdHandlers: Record<string, (msg: Api.Message) => Promise<void>> = {
     leech: async (msg) => {
@@ -266,6 +268,7 @@ class LeechPlugin extends Plugin {
     const limit = limitRaw && limitRaw > 0 ? Math.floor(limitRaw) : undefined;
     const client = await getGlobalClient();
     const lifecycle = tryGetCurrentGenerationContext() ?? undefined;
+    const commandSignal = getCommandSignal();
 
     await msg.edit({
       text:
@@ -281,6 +284,7 @@ class LeechPlugin extends Plugin {
       client,
       commandMessage: msg,
       lifecycle,
+      signal: commandSignal,
       options: {
         targetInput,
         range,

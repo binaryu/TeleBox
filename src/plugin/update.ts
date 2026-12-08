@@ -7,6 +7,7 @@ import { npm_install_project_dependencies } from "@utils/npm_install";
 import { getGlobalClient } from "@utils/runtimeManager";
 import { readDisplayVersion } from "@utils/teleboxInfoHelper";
 import { executeExit, ensureStatusMessage } from "./reload";
+import { commandReplyTarget, hasBufferedCommandResponse } from "@utils/commandResponse";
 import { updateAllPlugins } from "./tpm";
 import {
   restoreInputPeer,
@@ -59,6 +60,7 @@ interface AutofixState {
   chatId: string;
   /** InputPeer with access_hash — bare chatId can't resolve bots/non-contacts after restart. */
   inputPeer?: PersistedInputPeer;
+  newReply?: ReturnType<typeof commandReplyTarget>;
   msgId: number;
   startTime: number;
   removed: string[];
@@ -372,6 +374,11 @@ export async function resumeAutofix(): Promise<void> {
   if (!state) return;
   clearAutofixState();
   const peer = restoreInputPeer(state.inputPeer) ?? state.chatId;
+  const finish = async (text: string) => {
+    const client = await getGlobalClient();
+    if (state.newReply) await client.sendMessage(peer, { ...state.newReply, message: text });
+    else await client.editMessage(peer, { message: state.msgId, text });
+  };
 
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -379,20 +386,12 @@ export async function resumeAutofix(): Promise<void> {
     await updateAllPlugins(fakeMsg, { silent: true });
 
     const elapsedMs = Date.now() - state.startTime;
-    const client = await getGlobalClient();
-    await client.editMessage(peer, {
-      message: state.msgId,
-      text: `✅ 修复成功，用时 ${elapsedMs}ms`,
-    });
+    await finish(`✅ 修复成功，用时 ${elapsedMs}ms`);
     console.log(`[autofix] 修复完成，用时 ${elapsedMs}ms`);
   } catch (e) {
     console.error("[autofix] 重启后续步骤失败:", e);
     try {
-      const client = await getGlobalClient();
-      await client.editMessage(peer, {
-        message: state.msgId,
-        text: `❌ 修复过程出错：${getErrorMessage(e) || String(e)}`,
-      });
+      await finish(`❌ 修复过程出错：${getErrorMessage(e) || String(e)}`);
     } catch {
       /* ignore */
     }
@@ -417,7 +416,8 @@ async function handleAutofix(msg: Api.Message): Promise<void> {
       throw new Error("无法定位当前消息，无法记录修复状态");
     }
     const inputPeer = await snapshotInputPeer(statusMessage);
-    saveAutofixState({ chatId, inputPeer, msgId: statusMessage.id ?? msg.id, startTime, removed });
+    const newReply = hasBufferedCommandResponse(msg) ? commandReplyTarget(msg) : undefined;
+    saveAutofixState({ chatId, inputPeer, newReply, msgId: statusMessage.id ?? msg.id, startTime, removed });
 
     await statusMessage.edit({ text: "🔧 代码已同步，正在重启并更新插件…" });
     console.log("[autofix] 步骤 1-3 完成，重启进程…");
@@ -791,11 +791,11 @@ const GITHUB_BOT_USER_ID = "107550100";
 const GITHUB_BOT_USERNAME = "githubbot";
 
 // TeleBox edition only reacts to TeleBox repos (not TeleBox-Next*).
-// Accept TeleBoxOrg / TeleBoxLabs / bare names. Plugin pattern first.
+// Accept binaryu / TeleBoxOrg / TeleBoxLabs / bare names. Plugin pattern first.
 // GitHubBot: "1 new commit to …" / "2 new commits to …" (singular or plural)
 const COMMIT_NOTICE_PATTERN = /\bnew\s+commits?\b/i;
 const MAIN_REPO_PATTERN =
-  /\bnew\s+commits?\b[\s\S]*?\bto\s+(?:(?:TeleBoxOrg|TeleBoxLabs)\/)?(TeleBox|TeleBox_M)\s*:\s*main\b/i;
+  /\bnew\s+commits?\b[\s\S]*?\bto\s+(?:(?:binaryu|TeleBoxOrg|TeleBoxLabs)\/)?(TeleBox|TeleBox_M)\s*:\s*main\b/i;
 const PLUGIN_REPO_PATTERN =
   /\bnew\s+commits?\b[\s\S]*?\bto\s+(?:(?:TeleBoxOrg|TeleBoxLabs)\/)?(TeleBox-Plugins|TeleBox_Plugins|TeleBox_M_Plugins)\s*:\s*main\b/i;
 

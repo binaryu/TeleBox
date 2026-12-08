@@ -11,6 +11,7 @@ import * as dns from "dns";
 
 import { safeGetMe } from "../utils/authGuards";
 import { htmlEscape } from "@utils/htmlEscape";
+import { getCommandDeleteMs } from "@utils/commandResponse";
 const prefixes = getPrefixes();
 const mainPrefix = prefixes[0];
 
@@ -681,26 +682,19 @@ class PingPlugin extends Plugin {
 
         // 无参数 - 基础Telegram延迟测试
         if (!target) {
-          // 测量 Telegram API 延迟
-          const apiStart = Date.now();
+          const apiStart = performance.now();
           await safeGetMe(client);
-          const apiEnd = Date.now();
-          const apiLatency = apiEnd - apiStart;
+          const apiMs = performance.now() - apiStart;
+          const deleteMs = getCommandDeleteMs(msg);
+          const formatMs = (ms: number) => `${ms < 1 ? "&lt;1" : Math.round(ms)}ms`;
+          const deleteLine = deleteMs === undefined
+            ? ""
+            : `\n✏️ <b>消息延迟:</b> <code>${formatMs(deleteMs)}</code>`;
 
-          // 测量消息编辑延迟
-          const msgStart = Date.now();
-          await msg.edit({
-            text: "🏓 Pong!",
-          });
-          const msgEnd = Date.now();
-          const msgLatency = msgEnd - msgStart;
-
-          // 显示结果
           await msg.edit({
             text: `🏓 <b>Pong!</b>
 
-📡 <b>API延迟:</b> <code>${apiLatency}ms</code>
-✏️ <b>消息延迟:</b> <code>${msgLatency}ms</code>
+📡 <b>API延迟:</b> <code>${formatMs(apiMs)}</code>${deleteLine}
 
 ⏰ <i>${new Date().toLocaleString("zh-CN")}</i>`,
             parseMode: "html",

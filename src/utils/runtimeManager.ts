@@ -78,7 +78,7 @@ import {
 } from "./generationContext";
 import { withTimeout } from "./asyncHelpers";
 import { registerRuntimeAccess } from "./runtimeAccess";
-import { flushPendingStatusDeletes } from "./postReloadMessage";
+import { flushPendingStatusDeletes, restoreInputPeer } from "./postReloadMessage";
 import { persistSession, readFreshConfigSession } from "./apiConfig";
 import { isAuthKeyUnregisteredError, safeCheckAuthorization } from "./authGuards";
 
@@ -289,14 +289,12 @@ async function resolvePendingSwitchNotification(
       summary +
       `\n\n再切回去：发 .switch go（会切到 ${other}）。`;
 
-    // Retry editMessage up to 3 times with backoff (handles transient floods / timing)
+    const peer = restoreInputPeer(notification.inputPeer) ?? notification.chatId;
     let lastErr: Error | null = null;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        await client.editMessage(notification.chatId, {
-          message: notification.msgId,
-          text,
-        });
+        if (notification.newReply) await client.sendMessage(peer, { ...notification.newReply, message: text });
+        else await client.editMessage(peer, { message: notification.msgId, text });
         // Success
         state.pendingNotification = null;
         saveSwitchState(state, DEFAULT_SWITCH_HOME);
@@ -304,7 +302,7 @@ async function resolvePendingSwitchNotification(
         return;
       } catch (err) {
         lastErr = err instanceof Error ? err : new Error(String(err));
-        console.warn(`[RUNTIME] resolvePendingSwitchNotification edit failed (attempt ${attempt}/3):`, lastErr.message);
+        console.warn(`[RUNTIME] resolvePendingSwitchNotification reply failed (attempt ${attempt}/3):`, lastErr.message);
         if (attempt < 3) await new Promise((r) => setTimeout(r, 1000 * attempt));
       }
     }
@@ -324,7 +322,7 @@ async function startFreshRuntime(): Promise<TeleBoxRuntime> {
   currentRuntime = runtime;
   try {
     await loadPluginsForRuntime(runtime);
-    // 切换后上线后，编辑之前留下的"正在切换…"通知消息
+    // Deliver the switch result once the target runtime is online.
     await resolvePendingSwitchNotification(runtime.client, "teleproto");
     void flushPendingStatusDeletes().catch((e) => console.warn("[RUNTIME] pending status deletes:", e));
     // Apply ✅ reactions queued by auto-update BEFORE the restart — now that the

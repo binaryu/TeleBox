@@ -221,11 +221,9 @@ class PanelPlugin extends Plugin {
             await updatePanelConfig({ tunnelMode: "cloudflare" });
             const cfg = await readPanelConfig();
             if (cfg.enabled) {
-              // Trigger async tunnel start (don't await)
-              applyPanelRuntimeFromConfig().catch((e) => {
-                logger.error("[panel] async tunnel start failed", e);
-              });
-              await msg.edit({ text: "🔄 Tunnel 模式: <b>Cloudflare</b> — 后台启动中，请稍候...", parseMode: "html" });
+              const { warnings } = await applyPanelRuntimeFromConfig();
+              const warningText = warnings.length ? `\n⚠️ ${warnings.map(htmlEscape).join("\n⚠️ ")}` : "";
+              await msg.edit({ text: `✅ Tunnel 模式: <b>Cloudflare</b>${warningText}`, parseMode: "html" });
             } else {
               await msg.edit({ text: "✅ Tunnel 模式: <b>Cloudflare</b>（面板开启时自动起隧道）", parseMode: "html" });
             }

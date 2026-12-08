@@ -24,9 +24,9 @@ function abortError(reason?: unknown): Error {
   return new Error("Leech operation aborted");
 }
 
-function throwIfAborted(lifecycle?: GenerationContext): void {
-  if (lifecycle?.signal.aborted) {
-    throw abortError(lifecycle.signal.reason);
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw abortError(signal.reason);
   }
 }
 
@@ -80,9 +80,13 @@ export class LeechService {
     commandMessage: Api.Message;
     options: LeechRunOptions;
     lifecycle?: GenerationContext;
+    signal?: AbortSignal;
   }): Promise<LeechRunResult> {
     const actionId = createLeechActionId("leech_chat");
     const { client, commandMessage, options, lifecycle } = params;
+    const signal = lifecycle && params.signal
+      ? AbortSignal.any([lifecycle.signal, params.signal])
+      : lifecycle?.signal ?? params.signal;
     let jobId = 0;
     let savedCount = 0;
     let scannedCount = 0;
@@ -105,7 +109,7 @@ export class LeechService {
     });
 
     try {
-      throwIfAborted(lifecycle);
+      throwIfAborted(signal);
       const resolved = await resolveLeechTarget({
         client,
         commandMessage,
@@ -143,7 +147,7 @@ export class LeechService {
       let batchNo = 0;
 
       while (true) {
-        throwIfAborted(lifecycle);
+        throwIfAborted(signal);
         if (options.limit && savedCount >= options.limit) {
           stoppedReason = "limit_reached";
           break;
@@ -184,6 +188,10 @@ export class LeechService {
               offsetId,
               offsetDate,
             }));
+
+        // The RPC may finish after cancellation, but its batch must not be persisted.
+        // RPC 可能取消后才返回，但该批次不得写入，以保证已保存批次一致。
+        throwIfAborted(signal);
 
         const batchMessages = messages.filter((message): message is Api.Message => {
           return !!message && typeof (message as any).id === "number";

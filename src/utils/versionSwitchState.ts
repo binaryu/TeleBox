@@ -27,6 +27,8 @@ export interface SwitchNotification {
   chatId: number;
   msgId: number;
   target: TeleBoxVersion;
+  newReply?: ReturnType<typeof import("./commandResponse").commandReplyTarget>;
+  inputPeer?: import("./postReloadMessage").PersistedInputPeer;
   /** Optional human-readable migration summary shown after switch completes. */
   summary?: string;
 }

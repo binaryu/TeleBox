@@ -12,6 +12,7 @@ import { JSONFilePreset } from "lowdb/node";
 import { getPrefixes } from "@utils/pluginManager";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
 import { htmlEscape } from "@utils/htmlEscape";
+import { hasBufferedCommandResponse } from "@utils/commandResponse";
 import { createHash } from "crypto";
 import {
   sendOrEditMessage,
@@ -1049,7 +1050,9 @@ async function uploadPlugin(args: string[], msg: Api.Message) {
     return;
   }
   
-  const statusMsg = await sendOrEditMessage(msg, `正在上传插件 ${pluginName}...`);
+  const statusMsg = hasBufferedCommandResponse(msg)
+    ? undefined
+    : await sendOrEditMessage(msg, `正在上传插件 ${pluginName}...`);
   
   const sendOptions: any = {
     file: pluginPath,
@@ -1063,11 +1066,7 @@ async function uploadPlugin(args: string[], msg: Api.Message) {
 
   await msg.client?.sendFile(msg.peerId, sendOptions);
   
-  if (statusMsg.id !== msg.id) {
-    await statusMsg.delete({ revoke: false });
-  } else {
-    await msg.delete({ revoke: false });
-  }
+  if (statusMsg) await statusMsg.delete({ revoke: false });
 }
 
 async function search(msg: Api.Message) {

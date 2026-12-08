@@ -13,6 +13,7 @@ import { reviveEntities } from "@utils/tlRevive";
 import {
   dealCommandPluginWithMessage,
   getCommandFromMessage,
+  isStopCommand,
 } from "@utils/pluginManager";
 import { sleep } from "teleproto/Helpers";
 import dayjs from "dayjs";
@@ -149,14 +150,15 @@ function buildCopyCommand(task: any): string {
   return cmd?.includes("\n") ? `<pre>${htmlEscape(cmd)}</pre>` : codeTag(cmd);
 }
 async function run(text: string, msg: Api.Message, trigger?: Api.Message) {
-  const cmd = await getCommandFromMessage(text);
+  const cmd = getCommandFromMessage(text);
+  if (isStopCommand(cmd)) return;
   const sudoMsg = await msg.client?.sendMessage(msg.peerId, {
     message: text,
     replyTo: msg.replyToMsgId,
     // formattingEntities: msg.entities,
   });
   if (cmd && sudoMsg)
-    await dealCommandPluginWithMessage({ cmd, msg: sudoMsg, trigger: msg });
+    await dealCommandPluginWithMessage({ cmd, msg: sudoMsg, trigger: msg, telegramCommand: true });
 }
 
 async function exec(

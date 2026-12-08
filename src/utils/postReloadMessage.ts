@@ -16,6 +16,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { getGlobalClient } from "./runtimeAccess";
+import { hasBufferedCommandResponse } from "./commandResponse";
 
 export type MessageEditOptions = {
   parseMode?: string;
@@ -93,6 +94,15 @@ export async function reloadAndFinalize(
     await reload();
   } catch (error) {
     console.error("[MSG] reload failed before finalize:", error);
+  }
+
+  if (hasBufferedCommandResponse(statusMsg)) {
+    await statusMsg.edit({
+      text: finalText,
+      parseMode: options?.parseMode,
+      linkPreview: options?.linkPreview !== false,
+    });
+    return;
   }
 
   try {

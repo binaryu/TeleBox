@@ -11,6 +11,7 @@ import { promisify } from "util";
 import { getCurrentGenerationContext } from "@utils/runtimeManager";
 import { reloadRuntime } from "@utils/runtimeManager";
 import { htmlEscape } from "@utils/htmlEscape";
+import { commandReplyTarget, hasBufferedCommandResponse } from "@utils/commandResponse";
 import {
   normalizeDeletePeer,
   restoreInputPeer,
@@ -96,14 +97,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/**
- * One status message per command run. Prefers editing the user's command
- * message (self-message in Saved Messages); falls back to a fresh reply only
- * when the edit is rejected — a forwarded command message cannot be edited
- * by this account (MESSAGE_AUTHOR_REQUIRED), which is the one legitimate
- * case for a second message. Every later progress edit targets the SAME
- * message, so a full update/restart cycle never spawns extra messages.
- */
+/** Keep the status on the command response buffer when dispatched from Telegram. */
 export async function ensureStatusMessage(
   client: Api.Message["client"],
   msg: Api.Message,
@@ -127,6 +121,7 @@ const editExitMsg = async () => {
     messageId?: number;
     chatId?: unknown;
     inputPeer?: unknown;
+    newReply?: ReturnType<typeof commandReplyTarget>;
     time?: number;
     successText?: string;
     parseMode?: "html" | "markdown";
@@ -181,7 +176,16 @@ const editExitMsg = async () => {
         lastErr = new Error("client not ready");
         continue;
       }
-      // Prefer InputPeer with access_hash; fall back to marked/numeric id
+      if (payload.newReply) {
+        await client.sendMessage(inputPeer ?? chatId, {
+          ...payload.newReply,
+          message: text,
+          parseMode,
+        });
+        fs.unlinkSync(exitFile);
+        return;
+      }
+      // Legacy status files refer to an existing message.
       try {
         await client.editMessage(inputPeer ?? chatId, {
           message: messageId,
@@ -216,6 +220,7 @@ const editExitMsg = async () => {
     const client = await getGlobalClient();
     if (client) {
       await client.sendMessage(inputPeer ?? chatId, {
+        topMsgId: payload.newReply?.topMsgId,
         message: text,
         ...(parseMode ? { parseMode } : {}),
       });
@@ -247,8 +252,7 @@ export async function executeExit(
   }
 ) {
   const pendingText = options?.pendingText ?? "🔄 正在结束进程...";
-  // Reuse the run's status message when provided (update flow keeps ONE
-  // message for the whole cycle); otherwise edit the command message itself.
+  const newReply = hasBufferedCommandResponse(msg) ? commandReplyTarget(msg) : undefined;
   const target = options?.statusMessage ?? msg;
   const editOpts = {
     text: pendingText,
@@ -256,7 +260,7 @@ export async function executeExit(
   };
   let result: Api.Message | undefined;
   try {
-    result = await target.edit(editOpts);
+    if (!newReply) result = await target.edit(editOpts);
   } catch (editError) {
     // Forwarded command messages can't be edited by this account — degrade:
     // the other candidate message, then a fresh message so restart still reports.
@@ -294,6 +298,7 @@ export async function executeExit(
         messageId,
         chatId, // always a marked/numeric string — never Peer* object
         inputPeer,
+        newReply,
         time: Date.now(),
         successText: options?.successText,
         parseMode: options?.parseMode,
@@ -332,6 +337,7 @@ class ReloadPlugin extends Plugin {
     reload: async (msg) => {
       const client = await getGlobalClient();
       const statusMessage = await ensureStatusMessage(client, msg, "🔄 正在重新加载插件...");
+      const buffered = hasBufferedCommandResponse(msg);
       const targetChat =
         resolvePersistableChatId(msg, statusMessage as Api.Message | undefined) ||
         statusMessage?.chatId ||
@@ -348,16 +354,16 @@ class ReloadPlugin extends Plugin {
         } catch (e) {
           console.warn("[RELOAD] noteReloadCompleted:", e);
         }
-        await updateReloadStatus({
-          client: runtime.client,
-          targetChat,
-          targetMessageId,
-          text: `✅ 重载完成，耗时 ${loadTime}ms`,
-          parseMode: "html",
-        });
+        const text = `✅ 重载完成，耗时 ${loadTime}ms`;
+        if (buffered) await statusMessage.edit({ text, parseMode: "html" });
+        else await updateReloadStatus({ client: runtime.client, targetChat, targetMessageId, text, parseMode: "html" });
       } catch (error) {
         console.error("Plugin reload failed:", error);
         const errorMessage = error instanceof Error ? error.message : String(error);
+        if (buffered) {
+          await statusMessage.edit({ text: `❌ 插件重新加载失败\n${errorMessage}` });
+          return;
+        }
         try {
           const client = await getGlobalClient();
           await updateReloadStatus({

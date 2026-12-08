@@ -1,6 +1,7 @@
 import { Api, TelegramClient } from "teleproto";
 import type { EventBuilder } from "teleproto/events/common";
 import type { GenerationContext } from "./generationContext";
+import type { CommandTaskPolicy } from "./commandTasks";
 
 export interface PluginRuntimeContext {
   generation: number;
@@ -110,6 +111,8 @@ export function initPluginBaseConfig(): void {
 abstract class Plugin {
   name?: string;
   ignoreEdited?: boolean = cmdIgnoreEdited;
+  /** Commands that honor the invocation signal from getCommandSignal(). */
+  commandTasks?: Record<string, CommandTaskPolicy>;
   abstract description: PluginDescription;
   abstract cmdHandlers: Record<
     string,

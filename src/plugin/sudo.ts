@@ -7,6 +7,7 @@ import { sleep } from "teleproto/Helpers";
 import {
   dealCommandPluginWithMessage,
   getCommandFromMessage,
+  isStopCommand,
 } from "@utils/pluginManager";
 
 const prefixes = getPrefixes();
@@ -259,7 +260,7 @@ class sudoPlugin extends Plugin {
       const cids = getSudoCids();
       if (cids.length > 0 && !cids.includes(cid)) return;
       const cmd = getCommandFromMessage(msg, envPrefixes);
-      if (!cmd) return;
+      if (!cmd || isStopCommand(cmd) || isStopCommand(getCommandFromMessage(msg))) return;
       // await dealCommandPluginWithMessage({ cmd, msg });
       const sudoMsg = await msg.client?.sendMessage(msg.peerId, {
         message: msg.message,
@@ -274,6 +275,7 @@ class sudoPlugin extends Plugin {
           msg: sudoMsg,
           trigger: msg,
           isEdited: false,
+          telegramCommand: true,
         });
     };
 }

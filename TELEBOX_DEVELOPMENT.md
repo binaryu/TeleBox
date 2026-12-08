@@ -2010,6 +2010,10 @@ class StandardPlugin extends Plugin {
 export default new StandardPlugin();
 ```
 
+Telegram 指令的原消息会在派发时删除。`cmdHandlers` 内的 `msg.edit()` 只记录回执，不会实际编辑；处理器返回后，系统发送最后一次结果。请等待最终操作完成再返回。文件或分页内容仍可显式发送；不要用已删除的指令 ID 作为新消息的回执 ID。
+
+需要支持 `.stop` 的指令，在 `commandTasks` 中声明，例如 `ai: { timeoutMs: 120_000 }`。将 `getCommandSignal()` 传给网络请求或子进程，并在重试及写入前检查取消。未声明的维护指令不会被强停。手动停止只发一条总回执；任务超时则在原对话发一条回执。
+
 ### 📦 配置管理框架
 
 ```typescript

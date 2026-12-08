@@ -5,6 +5,8 @@ import { NewMessageEvent, NewMessage } from "teleproto/events";
 import { AliasDB } from "./aliasDB";
 import { Api } from "teleproto";
 import { cronManager } from "./cronManager";
+import { bufferCommandResponse, isCommandResponse } from "./commandResponse";
+import { CommandInterrupted, runCommandTask } from "./commandTasks";
 import {
   EditedMessage,
   EditedMessageEvent,
@@ -37,6 +39,7 @@ type PluginEntry = {
 const validPlugins: Plugin[] = [];
 const plugins: Map<string, PluginEntry> = new Map();
 const loadedPluginFiles: Set<string> = new Set();
+const dispatchedMessages = new Set<string>();
 let pluginLoadDepth = 0;
 
 const USER_PLUGIN_PATH = path.join(process.cwd(), "plugins");
@@ -47,6 +50,10 @@ const CACHE_PURGE_EXCLUDE = new Set<string>([
   path.resolve(PROJECT_ROOT, "src/utils/pluginManager.js"),
   path.resolve(PROJECT_ROOT, "src/utils/pluginBase.ts"),
   path.resolve(PROJECT_ROOT, "src/utils/pluginBase.js"),
+  path.resolve(PROJECT_ROOT, "src/utils/commandResponse.ts"),
+  path.resolve(PROJECT_ROOT, "src/utils/commandResponse.js"),
+  path.resolve(PROJECT_ROOT, "src/utils/commandTasks.ts"),
+  path.resolve(PROJECT_ROOT, "src/utils/commandTasks.js"),
   path.resolve(PROJECT_ROOT, "src/utils/cronManager.ts"),
   path.resolve(PROJECT_ROOT, "src/utils/cronManager.js"),
   path.resolve(PROJECT_ROOT, "src/utils/runtimeManager.ts"),
@@ -193,7 +200,7 @@ async function setPlugins(basePath: string) {
         plugins.set(cmd, { plugin });
 
         const relatedAliases = aliasList.filter(
-          (rec) => rec.final === cmd || rec.final.startsWith(cmd + " ")
+          (rec) => rec.original !== "stop" && (rec.final === cmd || rec.final.startsWith(cmd + " "))
         );
 
         for (const rec of relatedAliases) {
@@ -214,6 +221,10 @@ function isPluginLoadInProgress(): boolean {
 
 function getPluginEntry(command: string): PluginEntry | undefined {
   return plugins.get(command);
+}
+
+function isStopCommand(command: string | null): boolean {
+  return command === "stop" || (command !== null && getPluginEntry(command)?.original === "stop");
 }
 
 function listCommands(): string[] {
@@ -265,9 +276,11 @@ async function dealCommandPluginWithMessage(param: {
   isEdited?: boolean;
   msg: Api.Message;
   trigger?: Api.Message;
+  telegramCommand?: boolean;
 }) {
-  const { cmd, msg, isEdited, trigger } = param;
+  const { cmd, msg, isEdited, trigger, telegramCommand } = param;
   const pluginEntry = getPluginEntry(cmd);
+  let response: Awaited<ReturnType<typeof bufferCommandResponse>> | undefined;
 
   try {
     if (!pluginEntry) return;
@@ -319,15 +332,48 @@ async function dealCommandPluginWithMessage(param: {
 
     const handler = pluginEntry.plugin.cmdHandlers[targetCmd];
     if (handler) {
-      await handler(targetMsg, trigger);
+      if (targetCmd === "stop" && (!telegramCommand || trigger || !msg.out)) return;
+      if (telegramCommand) {
+        const key = `${msg.chatId}:${msg.id}`;
+        if (dispatchedMessages.has(key)) return;
+        if (dispatchedMessages.add(key).size > 512) {
+          dispatchedMessages.delete(dispatchedMessages.values().next().value!);
+        }
+        response = await bufferCommandResponse(msg, targetMsg);
+      }
+      const invoke = () => handler(response?.message ?? targetMsg, trigger);
+      if (!telegramCommand || targetCmd === "stop") await invoke();
+      else {
+        const policies = pluginEntry.plugin.commandTasks;
+        const policy = policies && Object.prototype.hasOwnProperty.call(policies, targetCmd) ? policies[targetCmd] : undefined;
+        await runCommandTask(policy, invoke);
+      }
     }
   } catch (error) {
+    if (error instanceof CommandInterrupted) {
+      // .stop has its own aggregate receipt; cancelled tasks stay quiet in their chats.
+      if (error.kind === "timeout" && response) {
+        try {
+          await response.message.respond({ message: `⏱ ${error.message}`, parseMode: false });
+        } catch (replyError) {
+          console.error("Failed to send command timeout:", replyError);
+        }
+      }
+      return;
+    }
     console.error("Command handler error:", error);
     const errorMsg = `处理命令时出错：${error instanceof Error ? error.message : String(error)}`;
     try {
-      await msg.edit({ text: errorMsg });
-    } catch (editError) {
-      console.error("Failed to show command error message (client may be destroyed):", editError);
+      if (response || !telegramCommand) await (response?.message ?? msg).edit({ text: errorMsg });
+    } catch (replyError) {
+      console.error("Failed to prepare command error message:", replyError);
+    }
+  }
+  if (response) {
+    try {
+      await response.flush();
+    } catch (replyError) {
+      console.error("Failed to send command result:", replyError);
     }
   }
 }
@@ -337,11 +383,11 @@ async function dealCommandPlugin(
 ): Promise<void> {
   const msg = event.message;
   const savedMessage = (msg as MessageWithText).savedPeerId;
-  if (msg.out || savedMessage) {
+  if ((msg.out || savedMessage) && !isCommandResponse(msg)) {
     const cmd = getCommandFromMessage(msg);
     if (cmd) {
       const isEdited = event instanceof EditedMessageEvent;
-      await dealCommandPluginWithMessage({ cmd, msg, isEdited });
+      await dealCommandPluginWithMessage({ cmd, msg, isEdited, telegramCommand: true });
     }
   }
 }
@@ -600,6 +646,7 @@ export {
   unloadPluginsForRuntime,
   listCommands,
   getPluginEntry,
+  isStopCommand,
   dealCommandPluginWithMessage,
   getCommandFromMessage,
   getPluginPanelAdapters,

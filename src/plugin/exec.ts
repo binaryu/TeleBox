@@ -3,6 +3,7 @@ import { Plugin, type PluginRuntimeContext } from "@utils/pluginBase";
 import { Api } from "teleproto";
 import type { GenerationContext } from "@utils/generationContext";
 import { tryGetCurrentGenerationContext } from "@utils/runtimeManager";
+import { getCommandSignal } from "@utils/commandTasks";
 
 
 function truncate(text: string, max = 3500) {
@@ -51,7 +52,7 @@ function parseCommand(command: string): { file: string; args: string[] } | null 
   return { file: tokens[0], args: tokens.slice(1) };
 }
 
-function runOwnedExec(command: string, lifecycle: GenerationContext): Promise<ExecResult> {
+function runOwnedExec(command: string, lifecycle: GenerationContext, signal: AbortSignal): Promise<ExecResult> {
   const parsed = parseCommand(command);
   if (!parsed) {
     return Promise.reject(new Error("Empty command"));
@@ -59,7 +60,7 @@ function runOwnedExec(command: string, lifecycle: GenerationContext): Promise<Ex
   const { file, args } = parsed;
 
   return lifecycle.runTask(
-    async (signal) =>
+    async () =>
       await new Promise<ExecResult>((resolve, reject) => {
         let settled = false;
 
@@ -69,6 +70,11 @@ function runOwnedExec(command: string, lifecycle: GenerationContext): Promise<Ex
           signal.removeEventListener("abort", onAbort);
           callback();
         };
+
+        if (signal.aborted) {
+          reject(abortError(signal.reason));
+          return;
+        }
 
         const child = lifecycle.trackChildProcess(execFile(file, args, (error, stdout, stderr) => {
           if (error) {
@@ -81,6 +87,7 @@ function runOwnedExec(command: string, lifecycle: GenerationContext): Promise<Ex
         });
 
         const onAbort = (): void => {
+          // Only terminate the child process owned by this invocation.
           if (!child.killed && child.exitCode === null) {
             child.kill();
           }
@@ -100,6 +107,10 @@ function runOwnedExec(command: string, lifecycle: GenerationContext): Promise<Ex
 
 async function handleExec(params: { msg: Api.Message; command: string; lifecycle: GenerationContext }) {
   const { msg, command, lifecycle } = params;
+  const commandSignal = getCommandSignal();
+  const signal = commandSignal
+    ? AbortSignal.any([lifecycle.signal, commandSignal])
+    : lifecycle.signal;
 
   const start = Date.now();
 
@@ -114,7 +125,7 @@ async function handleExec(params: { msg: Api.Message; command: string; lifecycle
   let stopped = false;
 
   const timer = lifecycle.setInterval(() => {
-    if (stopped) return;
+    if (stopped || signal.aborted) return;
     const cost = ((Date.now() - start) / 1000).toFixed(0);
     void msg.edit({
       text:
@@ -126,9 +137,11 @@ async function handleExec(params: { msg: Api.Message; command: string; lifecycle
   }, 2000, { label: "exec:status-interval" });
 
   try {
-    const { stdout, stderr } = await runOwnedExec(command, lifecycle);
+    const { stdout, stderr } = await runOwnedExec(command, lifecycle, signal);
+    if (signal.aborted) {
+      throw abortError(signal.reason);
+    }
     stopped = true;
-    clearInterval(timer);
 
     const costMs = Date.now() - start;
 
@@ -147,9 +160,19 @@ async function handleExec(params: { msg: Api.Message; command: string; lifecycle
     });
   } catch (error) {
     stopped = true;
-    clearInterval(timer);
 
     const costMs = Date.now() - start;
+
+    if (signal.aborted) {
+      await msg.edit({
+        text: truncate(
+          `⏹️ 已取消（${(costMs / 1000).toFixed(2)}s）\n` +
+            `命令：\`${command}\``
+        ),
+        parseMode: "markdown",
+      });
+      return;
+    }
 
     await msg.edit({
       text: truncate(
@@ -159,6 +182,9 @@ async function handleExec(params: { msg: Api.Message; command: string; lifecycle
       ),
       parseMode: "markdown",
     });
+  } finally {
+    stopped = true;
+    clearInterval(timer);
   }
 }
 
@@ -193,6 +219,7 @@ class ExecPlugin extends Plugin {
   }
 
   description: string = `运行 shell 命令`;
+  commandTasks = { exec: {} };
   cmdHandlers: Record<string, (msg: Api.Message) => Promise<void>> = {
     exec: async (msg) => {
       const lifecycle = this.resolveLifecycle();

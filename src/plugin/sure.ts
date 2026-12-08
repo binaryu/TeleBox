@@ -7,6 +7,7 @@ import { sleep } from "teleproto/Helpers";
 import {
   dealCommandPluginWithMessage,
   getCommandFromMessage,
+  isStopCommand,
 } from "@utils/pluginManager";
 import { htmlEscape } from "@utils/htmlEscape";
 
@@ -362,7 +363,8 @@ class surePlugin extends Plugin {
       if (!matchedMsg) return;
 
       const message = replacedMsg || matchedMsg.redirect || msg.message;
-      const cmd = await getCommandFromMessage(message);
+      const cmd = getCommandFromMessage(message);
+      if (isStopCommand(cmd)) return;
 
       const sudoMsg = await msg.client?.sendMessage(msg.peerId, {
         message,
@@ -377,6 +379,7 @@ class surePlugin extends Plugin {
           msg: sudoMsg,
           trigger: msg,
           isEdited: false,
+          telegramCommand: true,
         });
       // if (cmd) {
       //   await dealCommandPluginWithMessage({ cmd, msg });

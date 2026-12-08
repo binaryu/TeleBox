@@ -1,8 +1,43 @@
 import axios from "axios";
+import { getCommandSignal } from "./commandTasks";
 import type { AIProvider, ChatMessage, ToolCall, ToolSpec, Usage, ModelResponse } from "./agentTypes";
 
 const MAX_OUTPUT_TOKENS = 8192;
 const ANTHROPIC_VERSION = "2023-06-01";
+
+function commandAbortError(signal?: AbortSignal) {
+  const reason = signal?.reason;
+  if (reason instanceof Error) return reason;
+  const error = new Error(typeof reason === "string" && reason ? reason : "Command cancelled");
+  error.name = "AbortError";
+  return error;
+}
+function throwIfCommandAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw commandAbortError(signal);
+}
+function isCommandAbort(error: any, signal?: AbortSignal) {
+  return Boolean(signal?.aborted)
+    || axios.isCancel(error)
+    || error?.name === "AbortError"
+    || error?.name === "CanceledError"
+    || error?.code === "ERR_CANCELED";
+}
+function waitForRetry(ms: number, signal?: AbortSignal) {
+  throwIfCommandAborted(signal);
+  return new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      reject(commandAbortError(signal));
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 
 function trimBase(url: string | undefined | null) {
@@ -170,7 +205,8 @@ function toOpenAIChatMessages(messages: ChatMessage[]) {
     return base;
   });
 }
-async function callOpenAIChat(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number) {
+async function callOpenAIChat(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number, signal?: AbortSignal) {
+  throwIfCommandAborted(signal);
   const auth = requestAuth(provider);
   const response = await axios.post(
     endpoint(provider, "chat"),
@@ -181,7 +217,7 @@ async function callOpenAIChat(provider: AIProvider, messages: ChatMessage[], too
       temperature: 0.2,
       max_tokens: MAX_OUTPUT_TOKENS
     },
-    { timeout: timeoutMs, headers: auth.headers, params: auth.params }
+    { timeout: timeoutMs, headers: auth.headers, params: auth.params, signal }
   );
   const error = apiError(response.data);
   if (error) throw new Error(error);
@@ -236,7 +272,8 @@ function toResponsesInput(messages: ChatMessage[]) {
   }
   return items;
 }
-async function callResponses(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number) {
+async function callResponses(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number, signal?: AbortSignal) {
+  throwIfCommandAborted(signal);
   const auth = requestAuth(provider);
   const response = await axios.post(
     endpoint(provider, "responses"),
@@ -257,7 +294,7 @@ async function callResponses(provider: AIProvider, messages: ChatMessage[], tool
       max_output_tokens: MAX_OUTPUT_TOKENS,
       store: false
     },
-    { timeout: timeoutMs, headers: auth.headers, params: auth.params }
+    { timeout: timeoutMs, headers: auth.headers, params: auth.params, signal }
   );
   const error = apiError(response.data);
   if (error) throw new Error(error);
@@ -335,7 +372,8 @@ function toAnthropicMessages(messages: ChatMessage[]) {
   }
   return output;
 }
-async function callAnthropic(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number) {
+async function callAnthropic(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number, signal?: AbortSignal) {
+  throwIfCommandAborted(signal);
   const response = await axios.post(
     endpoint(provider, "anthropic"),
     {
@@ -354,6 +392,7 @@ async function callAnthropic(provider: AIProvider, messages: ChatMessage[], tool
     },
     {
       timeout: timeoutMs,
+      signal,
       headers: {
         "Content-Type": "application/json",
         "x-api-key": provider.api_key,
@@ -436,7 +475,8 @@ function toGeminiSchema(value: unknown): any {
   }
   return output;
 }
-async function callGemini(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number) {
+async function callGemini(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number, signal?: AbortSignal) {
+  throwIfCommandAborted(signal);
   const auth = requestAuth(provider);
   const response = await axios.post(
     endpoint(provider, "gemini"),
@@ -457,7 +497,7 @@ async function callGemini(provider: AIProvider, messages: ChatMessage[], tools: 
       } : {},
       generationConfig: { temperature: 0.2, maxOutputTokens: MAX_OUTPUT_TOKENS }
     },
-    { timeout: timeoutMs, headers: auth.headers, params: auth.params }
+    { timeout: timeoutMs, headers: auth.headers, params: auth.params, signal }
   );
   const error = apiError(response.data);
   if (error) throw new Error(error);
@@ -480,27 +520,33 @@ async function callGemini(provider: AIProvider, messages: ChatMessage[], tools: 
     usage: usageFromGemini(response.data)
   };
 }
-async function callModel(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number) {
+async function callModel(provider: AIProvider, messages: ChatMessage[], tools: ToolSpec[], timeoutMs: number, signal?: AbortSignal) {
+  const activeSignal = signal ?? getCommandSignal();
+  throwIfCommandAborted(activeSignal);
   const invoke = async (currentMessages: any, currentTools: any) => {
     if (provider.type === "gemini") {
-      return await callGemini(provider, currentMessages, currentTools, timeoutMs);
+      return await callGemini(provider, currentMessages, currentTools, timeoutMs, activeSignal);
     }
     const api = providerInterface(provider);
     if (api.includes("anthropic")) {
-      return await callAnthropic(provider, currentMessages, currentTools, timeoutMs);
+      return await callAnthropic(provider, currentMessages, currentTools, timeoutMs, activeSignal);
     }
     if (api.includes("responses")) {
-      return await callResponses(provider, currentMessages, currentTools, timeoutMs);
+      return await callResponses(provider, currentMessages, currentTools, timeoutMs, activeSignal);
     }
-    return await callOpenAIChat(provider, currentMessages, currentTools, timeoutMs);
+    return await callOpenAIChat(provider, currentMessages, currentTools, timeoutMs, activeSignal);
   };
   try {
-    return await withTransientRetry(() => invoke(messages, tools));
+    const result = await withTransientRetry(() => invoke(messages, tools), 3, activeSignal);
+    throwIfCommandAborted(activeSignal);
+    return result;
   } catch (error) {
+    if (isCommandAbort(error, activeSignal)) throw commandAbortError(activeSignal);
     const status = axios.isAxiosError(error) ? error.response?.status : void 0;
     const detail = formatProviderError(error);
     const toolCompatibilityError = tools.length > 0 && [400, 404, 422].includes(status || 0) && /(tool|function|schema|unknown field|unsupported|not support)/i.test(detail);
     if (!toolCompatibilityError) throw error;
+    throwIfCommandAborted(activeSignal);
     const fallbackMessages = messages.map(
       (message: ChatMessage, index: number) => index === 0 && message.role === "system" ? {
         ...message,
@@ -512,7 +558,9 @@ async function callModel(provider: AIProvider, messages: ChatMessage[], tools: T
         ].join("\n")
       } : message
     );
-    return await withTransientRetry(() => invoke(fallbackMessages, []));
+    const result = await withTransientRetry(() => invoke(fallbackMessages, []), 3, activeSignal);
+    throwIfCommandAborted(activeSignal);
+    return result;
   }
 }
 function isTransientError(error: any) {
@@ -528,16 +576,18 @@ function isTransientError(error: any) {
   if (/timeout|network/i.test(error?.message || "")) return true;
   return false;
 }
-async function withTransientRetry(task: any, attempts = 3) {
+async function withTransientRetry(task: any, attempts = 3, signal?: AbortSignal) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    throwIfCommandAborted(signal);
     try {
       return await task();
     } catch (error) {
       lastError = error;
+      if (isCommandAbort(error, signal)) throw commandAbortError(signal);
       if (attempt >= attempts || !isTransientError(error)) throw error;
       const delay = Math.min(8e3, 800 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 400);
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await waitForRetry(delay, signal);
     }
   }
   throw lastError;

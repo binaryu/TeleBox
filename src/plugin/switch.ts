@@ -31,6 +31,8 @@ import { markSwitchInProgress, clearSwitchInProgress,
   isSwitchInProgress,
 } from "@utils/versionSwitchProgress";
 import { htmlEscape } from "@utils/htmlEscape";
+import { commandReplyTarget, hasBufferedCommandResponse } from "@utils/commandResponse";
+import { snapshotInputPeer } from "@utils/postReloadMessage";
 
 const prefixes = getPrefixes();
 const mainPrefix = prefixes[0];
@@ -76,7 +78,7 @@ const T = {
       `• 立刻切到另一个版本`,
       `• 自动：转换 session → 同步插件/配置 → 重启目标版本`,
       `• 另一边没有的插件会归档到本机，不会丢`,
-      `• bot 会短暂离线几秒，完成后本条消息会更新`,
+      `• bot 会短暂离线，目标版本上线后发送结果`,
       ``,
       `2. <code>${mainPrefix}switch status</code>`,
       `• 查看当前运行的是哪个版本`,
@@ -241,7 +243,8 @@ const plugin = new (class extends Plugin {
       return;
     }
 
-    await msg.edit({ text: T.goSwitching(target), parseMode: "html" });
+    const buffered = hasBufferedCommandResponse(msg);
+    if (!buffered) await msg.edit({ text: T.goSwitching(target), parseMode: "html" });
     // msg.peerId is an Api.TypePeer object — never Number(peerId).
     const chatId = resolveTeleprotoChatId(msg);
     if (chatId == null || Math.abs(chatId) === 777000) {
@@ -257,6 +260,8 @@ const plugin = new (class extends Plugin {
       chatId,
       msgId: msg.id,
       target,
+      newReply: buffered ? commandReplyTarget(msg) : undefined,
+      inputPeer: buffered ? await snapshotInputPeer(msg) : undefined,
     };
     state.pendingLogin = null;
     state.stagedSecrets = {};
@@ -278,8 +283,8 @@ const plugin = new (class extends Plugin {
       });
       return;
     }
-    // Live progress: poll controller's progress.json and edit this message
-    void pollSwitchProgress(msg, chatId, msg.id);
+    if (buffered) await pollSwitchProgress(msg, true);
+    else void pollSwitchProgress(msg, false);
   }
 
   /**
@@ -289,11 +294,7 @@ const plugin = new (class extends Plugin {
 })();
 
 
-async function pollSwitchProgress(
-  msg: Api.Message,
-  chatId: number,
-  msgId: number,
-): Promise<void> {
+async function pollSwitchProgress(msg: Api.Message, finalOnly: boolean): Promise<void> {
   const started = Date.now();
   const MAX_MS = 25 * 60 * 1000; // 25 min (clone+npm can be slow)
   const INTERVAL_MS = 1500;
@@ -310,6 +311,11 @@ async function pollSwitchProgress(
       continue;
     }
     idleTicks = 0;
+    // The target runtime sends the success receipt after the source stops.
+    if (finalOnly && !snap.failed) {
+      if (snap.done) return;
+      continue;
+    }
     if (snap.text && snap.text !== lastText) {
       lastText = snap.text;
       try {
