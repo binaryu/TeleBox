@@ -87,11 +87,20 @@ async function extractTgsFirstFrame(buffer: Buffer, signal?: AbortSignal): Promi
   const id = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
   const tgsPath = path.join(os.tmpdir(), `yvlu_tgs_${id}.tgs`);
   const pngPath = path.join(os.tmpdir(), `yvlu_tgs_${id}.png`);
+  // Pick first non-transparent frame so fade-in TGS gifts/emojis don't render blank.
   const py = [
     "import sys",
     "from rlottie_python import LottieAnimation",
     "anim = LottieAnimation.from_tgs(sys.argv[1])",
-    "anim.save_frame(sys.argv[2], frame_num=0)",
+    "total = max(1, anim.lottie_animation_get_totalframe())",
+    "chosen = 0",
+    "for cand in (0, total // 4, total // 2, total - 1):",
+    "    f = max(0, min(total - 1, cand))",
+    "    img = anim.render_pillow_frame(f)",
+    "    if img.getextrema()[3][1] > 16:",
+    "        chosen = f",
+    "        break",
+    "anim.save_frame(sys.argv[2], frame_num=chosen)",
   ].join("\n");
   try {
     fs.writeFileSync(tgsPath, buffer);
@@ -100,6 +109,7 @@ async function extractTgsFirstFrame(buffer: Buffer, signal?: AbortSignal): Promi
     return undefined;
   } catch (err) {
     if (isAbortError(err, signal)) throw err;
+    console.warn("[yvlu] TGS 首帧提取失败:", err instanceof Error ? err.message : err);
     return undefined;
   } finally {
     try { fs.unlinkSync(tgsPath); } catch {}
@@ -502,10 +512,7 @@ class YvluPlugin extends Plugin {
           throwIfAborted(signal);
           if (!(doc instanceof Api.Document)) continue;
           const docId = doc.id.toString();
-          const mime = (doc.mimeType || "").toLowerCase();
-          const downloadOrder: Array<{ thumb?: number }> =
-            mime === "application/x-tgsticker" || mime === "video/webm" ? [{ thumb: 1 }, {}] : [{}, { thumb: 1 }];
-          for (const opts of downloadOrder) {
+          for (const opts of [{}, { thumb: 1 }] as Array<{ thumb?: number }>) {
             try {
               const buf = await client.downloadMedia(new Api.MessageMediaDocument({ document: doc }), opts);
               if (Buffer.isBuffer(buf) && buf.length > 0) {

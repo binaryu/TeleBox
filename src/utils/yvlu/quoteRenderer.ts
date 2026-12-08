@@ -102,13 +102,10 @@ interface ThemePalette {
   spoilerBg: string;
   tagMemberText: string;
   tagMemberBg: string;
-  tagMemberBorder: string;
   tagAdminText: string;
   tagAdminBg: string;
-  tagAdminBorder: string;
   tagOwnerText: string;
   tagOwnerBg: string;
-  tagOwnerBorder: string;
 }
 
 const PALETTES: Record<QuoteTheme, ThemePalette> = {
@@ -122,15 +119,12 @@ const PALETTES: Record<QuoteTheme, ThemePalette> = {
     replyBg: "rgba(106, 179, 243, 0.12)",
     replyAccent: "#6ab3f3",
     spoilerBg: "#494063",
-    tagMemberText: "#bfb7d4",
-    tagMemberBg: "rgba(159, 151, 181, 0.18)",
-    tagMemberBorder: "rgba(159, 151, 181, 0.35)",
-    tagAdminText: "#72e39a",
-    tagAdminBg: "rgba(74, 222, 128, 0.20)",
-    tagAdminBorder: "rgba(103, 210, 139, 0.45)",
-    tagOwnerText: "#caa8ff",
-    tagOwnerBg: "rgba(168, 118, 255, 0.22)",
-    tagOwnerBorder: "rgba(184, 146, 255, 0.48)",
+    tagMemberText: "#96a2ae",
+    tagMemberBg: "rgba(150, 162, 174, 0.13)",
+    tagAdminText: "#4eb368",
+    tagAdminBg: "rgba(78, 179, 104, 0.14)",
+    tagOwnerText: "#9268c5",
+    tagOwnerBg: "rgba(146, 104, 197, 0.15)",
   },
   light: {
     bubbleBg: "#ffffff",
@@ -142,15 +136,12 @@ const PALETTES: Record<QuoteTheme, ThemePalette> = {
     replyBg: "rgba(22, 138, 205, 0.10)",
     replyAccent: "#168acd",
     spoilerBg: "#d4d4d8",
-    tagMemberText: "#52525b",
-    tagMemberBg: "rgba(113, 113, 122, 0.12)",
-    tagMemberBorder: "rgba(113, 113, 122, 0.28)",
-    tagAdminText: "#168a42",
-    tagAdminBg: "rgba(34, 197, 94, 0.14)",
-    tagAdminBorder: "rgba(22, 163, 74, 0.34)",
+    tagMemberText: "#64748b",
+    tagMemberBg: "rgba(100, 116, 139, 0.10)",
+    tagAdminText: "#239a4b",
+    tagAdminBg: "rgba(35, 154, 75, 0.10)",
     tagOwnerText: "#7c3aed",
-    tagOwnerBg: "rgba(139, 92, 246, 0.14)",
-    tagOwnerBorder: "rgba(124, 58, 237, 0.34)",
+    tagOwnerBg: "rgba(124, 58, 237, 0.10)",
   },
 };
 
@@ -172,8 +163,8 @@ const BODY_LINE_HEIGHT = 38;
 const REPLY_FONT_SIZE = 20;
 const REPLY_LINE_HEIGHT = 27;
 const TAG_FONT_SIZE = 16;
-const TAG_PAD_X = 11;
-const TAG_PILL_HEIGHT = 26;
+const TAG_PAD_X = 10;
+const TAG_PILL_HEIGHT = 25;
 const STATUS_ICON_SIZE = 22;
 
 const FONT_SANS = "Noto Sans, Noto Sans CJK SC, DejaVu Sans, Noto Sans Math, Noto Sans Symbols2, STIXGeneral, Symbola, sans-serif";
@@ -940,15 +931,14 @@ interface PreparedBlock {
       if (b.tagText) {
         const role = b.msg.sender.senderTagRole;
         const tagFill = role === "owner" ? palette.tagOwnerBg : role === "admin" ? palette.tagAdminBg : palette.tagMemberBg;
-        const tagStroke = role === "owner" ? palette.tagOwnerBorder : role === "admin" ? palette.tagAdminBorder : palette.tagMemberBorder;
         const tagTextColor = role === "owner" ? palette.tagOwnerText : role === "admin" ? palette.tagAdminText : palette.tagMemberText;
         const pillX = bx + b.bubbleWidth - PAD_X - b.tagPillWidth;
         const pillY = y + Math.round((rowHeight - TAG_PILL_HEIGHT) / 2);
         const tagTextX = pillX + b.tagPillWidth / 2;
         const tagBaselineY = pillY + Math.round((TAG_PILL_HEIGHT + TAG_FONT_SIZE) / 2) - 2;
         svgParts.push(
-          `<rect x="${pillX}" y="${pillY}" width="${b.tagPillWidth}" height="${TAG_PILL_HEIGHT}" rx="${TAG_PILL_HEIGHT / 2}" fill="${tagFill}" stroke="${tagStroke}" stroke-width="1"/>` +
-          `<text x="${tagTextX}" y="${tagBaselineY}" text-anchor="middle" font-family="${FONT_SANS}" font-size="${TAG_FONT_SIZE}" font-weight="600" fill="${tagTextColor}">${escapeXml(b.tagText)}</text>`
+          `<rect x="${pillX}" y="${pillY}" width="${b.tagPillWidth}" height="${TAG_PILL_HEIGHT}" rx="${TAG_PILL_HEIGHT / 2}" fill="${tagFill}"/>` +
+          `<text x="${tagTextX}" y="${tagBaselineY}" text-anchor="middle" font-family="${FONT_SANS}" font-size="${TAG_FONT_SIZE}" font-weight="500" fill="${tagTextColor}">${escapeXml(b.tagText)}</text>`
         );
       }
       y += rowHeight + 8;

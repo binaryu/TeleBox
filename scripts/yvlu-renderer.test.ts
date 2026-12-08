@@ -169,8 +169,8 @@ test("renders owner purple pill, admin green pill, premium star, verified and gi
   for (let i = 0; i < raw.length; i += 4) {
     const [r, g, b, a] = [raw[i], raw[i + 1], raw[i + 2], raw[i + 3]];
     if (a < 100) continue;
-    if (b > 180 && r > 140 && g < 180 && b - g > 30) hasPurple = true;
-    if (g > 180 && r < 140 && g - r > 50) hasGreen = true;
+    if (b > 165 && r > 120 && g < 140 && b - g > 40) hasPurple = true;
+    if (g > 150 && r < 110 && g - r > 50) hasGreen = true;
     if (r > 220 && g > 160 && b < 80) hasGold = true;
   }
   assert.ok(hasPurple, "expected purple owner tag pill pixels");
