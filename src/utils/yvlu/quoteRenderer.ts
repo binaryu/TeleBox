@@ -44,6 +44,9 @@ export interface QuoteSender {
   avatar?: Buffer;
   senderTag?: string;
   senderTagRole?: "owner" | "admin" | "member";
+  isPremium?: boolean;
+  isVerified?: boolean;
+  statusEmojiId?: string;
 }
 
 export interface QuoteMessageInput {
@@ -97,8 +100,15 @@ interface ThemePalette {
   replyBg: string;
   replyAccent: string;
   spoilerBg: string;
-  tagMember: string;
-  tagAdmin: string;
+  tagMemberText: string;
+  tagMemberBg: string;
+  tagMemberBorder: string;
+  tagAdminText: string;
+  tagAdminBg: string;
+  tagAdminBorder: string;
+  tagOwnerText: string;
+  tagOwnerBg: string;
+  tagOwnerBorder: string;
 }
 
 const PALETTES: Record<QuoteTheme, ThemePalette> = {
@@ -112,8 +122,15 @@ const PALETTES: Record<QuoteTheme, ThemePalette> = {
     replyBg: "rgba(106, 179, 243, 0.12)",
     replyAccent: "#6ab3f3",
     spoilerBg: "#494063",
-    tagMember: "#9f97b5",
-    tagAdmin: "#67d28b",
+    tagMemberText: "#bfb7d4",
+    tagMemberBg: "rgba(159, 151, 181, 0.18)",
+    tagMemberBorder: "rgba(159, 151, 181, 0.35)",
+    tagAdminText: "#72e39a",
+    tagAdminBg: "rgba(74, 222, 128, 0.20)",
+    tagAdminBorder: "rgba(103, 210, 139, 0.45)",
+    tagOwnerText: "#caa8ff",
+    tagOwnerBg: "rgba(168, 118, 255, 0.22)",
+    tagOwnerBorder: "rgba(184, 146, 255, 0.48)",
   },
   light: {
     bubbleBg: "#ffffff",
@@ -125,8 +142,15 @@ const PALETTES: Record<QuoteTheme, ThemePalette> = {
     replyBg: "rgba(22, 138, 205, 0.10)",
     replyAccent: "#168acd",
     spoilerBg: "#d4d4d8",
-    tagMember: "#71717a",
-    tagAdmin: "#22a055",
+    tagMemberText: "#52525b",
+    tagMemberBg: "rgba(113, 113, 122, 0.12)",
+    tagMemberBorder: "rgba(113, 113, 122, 0.28)",
+    tagAdminText: "#168a42",
+    tagAdminBg: "rgba(34, 197, 94, 0.14)",
+    tagAdminBorder: "rgba(22, 163, 74, 0.34)",
+    tagOwnerText: "#7c3aed",
+    tagOwnerBg: "rgba(139, 92, 246, 0.14)",
+    tagOwnerBorder: "rgba(124, 58, 237, 0.34)",
   },
 };
 
@@ -147,7 +171,10 @@ const BODY_FONT_SIZE = 28;
 const BODY_LINE_HEIGHT = 38;
 const REPLY_FONT_SIZE = 20;
 const REPLY_LINE_HEIGHT = 27;
-const TAG_FONT_SIZE = 18;
+const TAG_FONT_SIZE = 16;
+const TAG_PAD_X = 11;
+const TAG_PILL_HEIGHT = 26;
+const STATUS_ICON_SIZE = 22;
 
 const FONT_SANS = "Noto Sans, Noto Sans CJK SC, DejaVu Sans, Noto Sans Math, Noto Sans Symbols2, STIXGeneral, Symbola, sans-serif";
 const FONT_MONO = "Noto Sans Mono, DejaVu Sans Mono, Noto Sans CJK SC, Noto Sans Math, Symbola, monospace";
@@ -611,14 +638,38 @@ export async function renderQuoteSticker(
       .toBuffer();
   }
 
-  interface PreparedBlock {
+function renderVerifiedSvg(x: number, y: number, size: number): string {
+  const s = size / 24;
+  return (
+    `<g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${s.toFixed(4)})">` +
+      `<path d="M12 2l2.35 1.8 2.9-.45 1.2 2.68 2.68 1.2-.45 2.9L22 12l-1.32 2.87.45 2.9-2.68 1.2-1.2 2.68-2.9-.45L12 22l-2.35-1.8-2.9.45-1.2-2.68-2.68-1.2.45-2.9L2 12l1.32-2.87-.45-2.9 2.68-1.2 1.2-2.68 2.9.45z" fill="#3390ec"/>` +
+      `<path d="M10.2 15.6l-3.2-3.2 1.4-1.4 1.8 1.8 4.9-4.9 1.4 1.4z" fill="#ffffff"/>` +
+    `</g>`
+  );
+}
+
+function renderPremiumStarSvg(x: number, y: number, size: number, gradId: string): string {
+  const s = size / 24;
+  return (
+    `<g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${s.toFixed(4)})">` +
+      `<polygon points="12,2.8 14.65,8.86 21.2,9.5 16.28,13.89 17.7,20.3 12,17 6.3,20.3 7.72,13.89 2.8,9.5 9.35,8.86" ` +
+        `fill="url(#${gradId})" stroke="url(#${gradId})" stroke-width="2.2" stroke-linejoin="round"/>` +
+    `</g>`
+  );
+}
+
+interface PreparedBlock {
     msg: QuoteMessageInput;
     avatarPng?: Buffer;
     mediaObj?: { png: Buffer; width: number; height: number };
     nameText: string;
     nameWidth: number;
+    hasVerified: boolean;
+    hasStatusBadge: boolean;
+    statusEmojiId?: string;
+    hasPremiumStar: boolean;
     tagText?: string;
-    tagWidth: number;
+    tagPillWidth: number;
     replyName?: string;
     replyTextLines: MeasuredLine[];
     bodyLines: MeasuredLine[];
@@ -650,8 +701,15 @@ export async function renderQuoteSticker(
 
     const nameText = m.showAvatar ? (m.sender.name || [m.sender.firstName, m.sender.lastName].filter(Boolean).join(" ") || "Unknown") : "";
     const nameWidth = nameText ? measureString(nameText, NAME_FONT_SIZE, true, false) : 0;
+    const hasVerified = Boolean(m.showAvatar && m.sender.isVerified);
+    const statusEmojiId = m.showAvatar ? m.sender.statusEmojiId : undefined;
+    const hasStatusIcon = Boolean(statusEmojiId && options?.customEmojis?.has(statusEmojiId));
+    const hasPremiumStar = Boolean(m.showAvatar && !hasStatusIcon && m.sender.isPremium);
+    const hasStatusBadge = hasStatusIcon || hasPremiumStar;
+    const badgeWidth = (hasVerified ? STATUS_ICON_SIZE + 6 : 0) + (hasStatusBadge ? STATUS_ICON_SIZE + 6 : 0);
+
     const tagText = m.showAvatar ? m.sender.senderTag : undefined;
-    const tagWidth = tagText ? measureString(tagText, TAG_FONT_SIZE, false, false) + 14 : 0;
+    const tagPillWidth = tagText ? Math.ceil(measureString(tagText, TAG_FONT_SIZE, true, false) + TAG_PAD_X * 2) : 0;
 
     let replyName: string | undefined;
     let replyTextLines: MeasuredLine[] = [];
@@ -674,7 +732,7 @@ export async function renderQuoteSticker(
     collectEmojis(bodyLines);
     collectEmojis(replyTextLines);
 
-    const headerWidth = m.showAvatar ? nameWidth + (tagWidth ? 12 + tagWidth : 0) : 0;
+    const headerWidth = m.showAvatar ? nameWidth + badgeWidth + (tagPillWidth ? 16 + tagPillWidth : 0) : 0;
     const replyWidth = replyName
       ? Math.max(measureString(replyName, REPLY_FONT_SIZE, true, false), replyTextLines[0]?.width ?? 0) + 20
       : 0;
@@ -684,7 +742,7 @@ export async function renderQuoteSticker(
     const bubbleWidth = Math.max(260, Math.ceil(contentWidth + PAD_X * 2));
 
     let bubbleHeight = PAD_Y * 2;
-    if (m.showAvatar) bubbleHeight += NAME_FONT_SIZE + 8;
+    if (m.showAvatar) bubbleHeight += Math.max(NAME_FONT_SIZE + 4, TAG_PILL_HEIGHT) + 8;
     if (replyName) bubbleHeight += 54 + (mediaObj || bodyLines.length ? 10 : 0);
     if (mediaObj) bubbleHeight += mediaObj.height + (bodyLines.length ? 10 : 0);
     if (bodyLines.length > 0) bubbleHeight += bodyLines.length * BODY_LINE_HEIGHT;
@@ -698,8 +756,12 @@ export async function renderQuoteSticker(
       mediaObj,
       nameText,
       nameWidth,
+      hasVerified,
+      hasStatusBadge,
+      statusEmojiId: hasStatusIcon ? statusEmojiId : undefined,
+      hasPremiumStar,
       tagText,
-      tagWidth,
+      tagPillWidth,
       replyName,
       replyTextLines,
       bodyLines,
@@ -748,6 +810,11 @@ export async function renderQuoteSticker(
           w: emojiSize,
           h: emojiSize,
         });
+        resizedCache.set(`c:${id}:${STATUS_ICON_SIZE}`, {
+          buf: await sharp(buf, { animated: false }).resize(STATUS_ICON_SIZE, STATUS_ICON_SIZE).png().toBuffer(),
+          w: STATUS_ICON_SIZE,
+          h: STATUS_ICON_SIZE,
+        });
       } catch {
         // Fallback to plain emoji character if custom emoji fails to decode.
       }
@@ -755,7 +822,10 @@ export async function renderQuoteSticker(
   }
 
   const svgParts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${totalWidth}" height="${totalHeight}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${totalWidth}" height="${totalHeight}">` +
+      `<defs><linearGradient id="tgPremiumGrad" x1="0%" y1="0%" x2="100%" y2="100%">` +
+      `<stop offset="0%" stop-color="#60a5fa"/><stop offset="50%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#d946ef"/>` +
+      `</linearGradient></defs>`,
   ];
   const composites: sharp.OverlayOptions[] = [];
 
@@ -843,19 +913,45 @@ export async function renderQuoteSticker(
 
     if (b.msg.showAvatar) {
       const nameColor = senderColor(b.msg.sender.id, theme);
+      const rowHeight = Math.max(NAME_FONT_SIZE + 4, TAG_PILL_HEIGHT);
+      const nameBaselineY = y + Math.round((rowHeight + NAME_FONT_SIZE) / 2) - 2;
+      const badgeTopY = y + Math.round((rowHeight - STATUS_ICON_SIZE) / 2);
+
+      // Clip name slightly if right-aligned tag pill competes for narrow space.
+      const maxNameEnd = b.tagText ? bx + b.bubbleWidth - PAD_X - b.tagPillWidth - 10 : bx + b.bubbleWidth - PAD_X;
       svgParts.push(
-        `<text x="${innerX}" y="${y + NAME_FONT_SIZE}" font-family="${FONT_SANS}" font-size="${NAME_FONT_SIZE}" font-weight="700" fill="${nameColor}">${escapeXml(b.nameText)}</text>`
+        `<text x="${innerX}" y="${nameBaselineY}" font-family="${FONT_SANS}" font-size="${NAME_FONT_SIZE}" font-weight="700" fill="${nameColor}">${escapeXml(b.nameText)}</text>`
       );
+
+      let badgeX = Math.min(innerX + b.nameWidth + 6, maxNameEnd - (b.hasVerified || b.hasStatusBadge ? STATUS_ICON_SIZE : 0));
+      if (b.hasVerified && badgeX + STATUS_ICON_SIZE <= maxNameEnd) {
+        svgParts.push(renderVerifiedSvg(badgeX, badgeTopY, STATUS_ICON_SIZE));
+        badgeX += STATUS_ICON_SIZE + 5;
+      }
+      if (b.statusEmojiId && badgeX + STATUS_ICON_SIZE <= maxNameEnd) {
+        const statusIcon = resizedCache.get(`c:${b.statusEmojiId}:${STATUS_ICON_SIZE}`);
+        if (statusIcon) {
+          pushComposite(statusIcon.buf, badgeX, badgeTopY, statusIcon.w, statusIcon.h);
+        }
+      } else if (b.hasPremiumStar && badgeX + STATUS_ICON_SIZE <= maxNameEnd) {
+        svgParts.push(renderPremiumStarSvg(badgeX, badgeTopY, STATUS_ICON_SIZE, "tgPremiumGrad"));
+      }
+
       if (b.tagText) {
-        const tagColor = b.msg.sender.senderTagRole === "owner" || b.msg.sender.senderTagRole === "admin"
-          ? palette.tagAdmin
-          : palette.tagMember;
-        const tagX = bx + b.bubbleWidth - PAD_X;
+        const role = b.msg.sender.senderTagRole;
+        const tagFill = role === "owner" ? palette.tagOwnerBg : role === "admin" ? palette.tagAdminBg : palette.tagMemberBg;
+        const tagStroke = role === "owner" ? palette.tagOwnerBorder : role === "admin" ? palette.tagAdminBorder : palette.tagMemberBorder;
+        const tagTextColor = role === "owner" ? palette.tagOwnerText : role === "admin" ? palette.tagAdminText : palette.tagMemberText;
+        const pillX = bx + b.bubbleWidth - PAD_X - b.tagPillWidth;
+        const pillY = y + Math.round((rowHeight - TAG_PILL_HEIGHT) / 2);
+        const tagTextX = pillX + b.tagPillWidth / 2;
+        const tagBaselineY = pillY + Math.round((TAG_PILL_HEIGHT + TAG_FONT_SIZE) / 2) - 2;
         svgParts.push(
-          `<text x="${tagX}" y="${y + NAME_FONT_SIZE}" text-anchor="end" font-family="${FONT_SANS}" font-size="${TAG_FONT_SIZE}" font-weight="500" fill="${tagColor}">${escapeXml(b.tagText)}</text>`
+          `<rect x="${pillX}" y="${pillY}" width="${b.tagPillWidth}" height="${TAG_PILL_HEIGHT}" rx="${TAG_PILL_HEIGHT / 2}" fill="${tagFill}" stroke="${tagStroke}" stroke-width="1"/>` +
+          `<text x="${tagTextX}" y="${tagBaselineY}" text-anchor="middle" font-family="${FONT_SANS}" font-size="${TAG_FONT_SIZE}" font-weight="600" fill="${tagTextColor}">${escapeXml(b.tagText)}</text>`
         );
       }
-      y += NAME_FONT_SIZE + 8;
+      y += rowHeight + 8;
     }
 
     if (b.replyName) {

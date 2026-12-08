@@ -122,6 +122,62 @@ test("renders Unicode fancy script/fraktur/double-struck text and symbols", asyn
   assert.ok(meta.width && meta.width <= 512);
 });
 
+test("renders owner purple pill, admin green pill, premium star, verified and gift status", async () => {
+  const giftPng = await sharp({
+    create: { width: 32, height: 32, channels: 4, background: { r: 255, g: 190, b: 40, alpha: 1 } },
+  }).png().toBuffer();
+
+  const webp = await renderQuoteSticker(
+    [
+      {
+        sender: {
+          id: 1,
+          name: "群主大大",
+          senderTag: "群主",
+          senderTagRole: "owner",
+          isPremium: true,
+          statusEmojiId: "999001",
+        },
+        showAvatar: true,
+        text: "佩戴礼物状态 + 紫色群主胶囊",
+      },
+      {
+        sender: {
+          id: 2,
+          name: "管理同学",
+          senderTag: "管理员",
+          senderTagRole: "admin",
+          isPremium: true,
+          isVerified: true,
+        },
+        showAvatar: true,
+        text: "会员星星 + 认证 + 绿色管理胶囊",
+      },
+    ],
+    { emojiCacheDir: os.tmpdir(), customEmojis: new Map([["999001", giftPng]]) }
+  );
+
+  const meta = await sharp(webp).metadata();
+  assert.equal(meta.format, "webp");
+  assert.ok(meta.width && meta.width <= 512);
+
+  // Verify purple (B > R > G), green (G > R, G > B), and gold gift icon pixels appear.
+  const raw = await sharp(webp).raw().toBuffer();
+  let hasPurple = false;
+  let hasGreen = false;
+  let hasGold = false;
+  for (let i = 0; i < raw.length; i += 4) {
+    const [r, g, b, a] = [raw[i], raw[i + 1], raw[i + 2], raw[i + 3]];
+    if (a < 100) continue;
+    if (b > 180 && r > 140 && g < 180 && b - g > 30) hasPurple = true;
+    if (g > 180 && r < 140 && g - r > 50) hasGreen = true;
+    if (r > 220 && g > 160 && b < 80) hasGold = true;
+  }
+  assert.ok(hasPurple, "expected purple owner tag pill pixels");
+  assert.ok(hasGreen, "expected green admin tag pill pixels");
+  assert.ok(hasGold, "expected gold gift status icon pixels");
+});
+
 test("aborts immediately when signal is already aborted", async () => {
   const controller = new AbortController();
   controller.abort(new Error("cancelled"));

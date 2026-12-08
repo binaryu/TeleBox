@@ -481,6 +481,9 @@ class YvluPlugin extends Plugin {
   ): Promise<Map<string, Buffer>> {
     const ids = new Set<string>();
     for (const m of messages) {
+      if (m.sender.statusEmojiId && !this.customEmojiCache.has(m.sender.statusEmojiId)) {
+        ids.add(m.sender.statusEmojiId);
+      }
       for (const e of m.entities ?? []) {
         if (e.type === "custom_emoji" && e.customEmojiId && !this.customEmojiCache.has(e.customEmojiId)) {
           ids.add(e.customEmojiId);
@@ -499,14 +502,22 @@ class YvluPlugin extends Plugin {
           throwIfAborted(signal);
           if (!(doc instanceof Api.Document)) continue;
           const docId = doc.id.toString();
-          try {
-            const buf = await client.downloadMedia(new Api.MessageMediaDocument({ document: doc }), { thumb: 1 });
-            if (Buffer.isBuffer(buf) && buf.length > 0) {
-              const png = await normalizeImageFrame(buf, signal);
-              if (png) this.customEmojiCache.set(docId, png);
+          const mime = (doc.mimeType || "").toLowerCase();
+          const downloadOrder: Array<{ thumb?: number }> =
+            mime === "application/x-tgsticker" || mime === "video/webm" ? [{ thumb: 1 }, {}] : [{}, { thumb: 1 }];
+          for (const opts of downloadOrder) {
+            try {
+              const buf = await client.downloadMedia(new Api.MessageMediaDocument({ document: doc }), opts);
+              if (Buffer.isBuffer(buf) && buf.length > 0) {
+                const png = await normalizeImageFrame(buf, signal);
+                if (png) {
+                  this.customEmojiCache.set(docId, png);
+                  break;
+                }
+              }
+            } catch (err) {
+              if (isAbortError(err, signal)) throw err;
             }
-          } catch (err) {
-            if (isAbortError(err, signal)) throw err;
           }
         }
       } catch (err) {
@@ -673,11 +684,24 @@ class YvluPlugin extends Plugin {
           if (!fwdSender) fwdSender = await message.forward?.getSender().catch(() => undefined);
           if (!fwdSender) fwdSender = await resolveForwardSender(message.fwdFrom, client);
           sender = fwdSender;
+        } else if (sender instanceof Api.User && sender.min && message.fromId) {
+          sender = (await client.getEntity(message.fromId).catch(() => sender)) ?? sender;
         }
         if (!sender) {
           await msg.edit({ text: "无法获取消息发送者信息" });
           return;
         }
+
+        const nowSec = Math.floor(Date.now() / 1000);
+        const rawEmojiStatus = sender.emojiStatus;
+        let statusEmojiId: string | undefined;
+        if (rawEmojiStatus instanceof Api.EmojiStatus || rawEmojiStatus instanceof Api.EmojiStatusCollectible) {
+          if (!rawEmojiStatus.until || rawEmojiStatus.until > nowSec) {
+            statusEmojiId = rawEmojiStatus.documentId?.toString();
+          }
+        }
+        const isPremium = Boolean(sender.premium);
+        const isVerified = Boolean(sender.verified);
 
         const rawId = sender.id?.toString();
         const senderKey = rawId || String(hashCode(entityDisplayName(sender) || `u_${i}`));
@@ -737,7 +761,10 @@ class YvluPlugin extends Plugin {
             lastName: i === 0 && customName ? "" : sender.lastName,
             avatar: avatarBuf,
             senderTag: showAvatar ? senderTag : undefined,
-            senderTagRole: customTag && i === 0 ? "admin" : groupTag?.role,
+            senderTagRole: customTag && i === 0 ? (groupTag?.role ?? "admin") : groupTag?.role,
+            isPremium,
+            isVerified,
+            statusEmojiId,
           },
           showAvatar,
           text,
