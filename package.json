@@ -8,7 +8,7 @@
     "dev": "NODE_ENV=development node scripts/run-tsx.cjs ./src/index.ts",
     "leech:smoke": "node scripts/run-tsx.cjs ./scripts/leech-smoke.ts",
     "precompile": "node scripts/precompile-plugins.cjs",
-    "test": "node --import tsx --test scripts/command-response.test.ts",
+    "test": "node --import tsx --test scripts/command-response.test.ts scripts/yvlu-renderer.test.ts",
     "check:plugin": "node --import tsx scripts/check-plugin.ts"
   },
   "repository": {
