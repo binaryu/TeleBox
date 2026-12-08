@@ -149,6 +149,8 @@ const REPLY_FONT_SIZE = 20;
 const REPLY_LINE_HEIGHT = 27;
 const TAG_FONT_SIZE = 18;
 
+const FONT_SANS = "Noto Sans, Noto Sans CJK SC, DejaVu Sans, Noto Sans Math, Noto Sans Symbols2, STIXGeneral, Symbola, sans-serif";
+const FONT_MONO = "Noto Sans Mono, DejaVu Sans Mono, Noto Sans CJK SC, Noto Sans Math, Symbola, monospace";
 const CJK_OR_FULLWIDTH_RE = /[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFE10-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6]/;
 const EMOJI_RE = /\p{Extended_Pictographic}/u;
 type SegmenterLike = { segment(input: string): Iterable<{ segment: string }> };
@@ -201,6 +203,10 @@ function senderColor(senderId: number, theme: QuoteTheme): string {
 function charWidth(ch: string, fontSize: number, bold: boolean, mono: boolean): number {
   if (isEmojiGrapheme(ch)) return fontSize * 1.15;
   if (CJK_OR_FULLWIDTH_RE.test(ch)) return fontSize * (bold ? 1.04 : 1.0);
+  const cp = ch.codePointAt(0) ?? 0;
+  // Mathematical Alphanumeric Symbols (fancy/script/fraktur/double-struck) & enclosed/symbol blocks.
+  if (cp >= 0x1d400 && cp <= 0x1d7ff) return fontSize * 0.85;
+  if ((cp >= 0x2460 && cp <= 0x27bf) || (cp >= 0x1f100 && cp <= 0x1f1ff)) return fontSize * 0.92;
   if (mono) return fontSize * 0.62;
   if (ch === " ") return fontSize * 0.30;
   if ("ilI.,:;!'|`".includes(ch)) return fontSize * 0.34;
@@ -524,7 +530,7 @@ async function prepareAvatar(avatar: Buffer | undefined, sender: QuoteSender, th
   const svg = Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR_SIZE}" height="${AVATAR_SIZE}">` +
       `<circle cx="${AVATAR_SIZE / 2}" cy="${AVATAR_SIZE / 2}" r="${AVATAR_SIZE / 2}" fill="${bg}"/>` +
-      `<text x="${AVATAR_SIZE / 2}" y="${AVATAR_SIZE / 2 + 10}" text-anchor="middle" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="28" font-weight="700" fill="#ffffff">${escapeXml(label)}</text>` +
+      `<text x="${AVATAR_SIZE / 2}" y="${AVATAR_SIZE / 2 + 10}" text-anchor="middle" font-family="${FONT_SANS}" font-size="28" font-weight="700" fill="#ffffff">${escapeXml(label)}</text>` +
     `</svg>`
   );
   return sharp(svg).png().toBuffer();
@@ -793,9 +799,7 @@ export async function renderQuoteSticker(
         }
 
         const fill = seg.style.link ? palette.link : seg.style.code ? palette.codeText : defaultFill;
-        const family = seg.style.code
-          ? "DejaVu Sans Mono, Noto Sans CJK SC, monospace"
-          : "Noto Sans CJK SC, DejaVu Sans, sans-serif";
+        const family = seg.style.code ? FONT_MONO : FONT_SANS;
         const weight = seg.style.bold ? "700" : "400";
         const fontStyle = seg.style.italic ? "italic" : "normal";
         const deco = [
@@ -840,7 +844,7 @@ export async function renderQuoteSticker(
     if (b.msg.showAvatar) {
       const nameColor = senderColor(b.msg.sender.id, theme);
       svgParts.push(
-        `<text x="${innerX}" y="${y + NAME_FONT_SIZE}" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="${NAME_FONT_SIZE}" font-weight="700" fill="${nameColor}">${escapeXml(b.nameText)}</text>`
+        `<text x="${innerX}" y="${y + NAME_FONT_SIZE}" font-family="${FONT_SANS}" font-size="${NAME_FONT_SIZE}" font-weight="700" fill="${nameColor}">${escapeXml(b.nameText)}</text>`
       );
       if (b.tagText) {
         const tagColor = b.msg.sender.senderTagRole === "owner" || b.msg.sender.senderTagRole === "admin"
@@ -848,7 +852,7 @@ export async function renderQuoteSticker(
           : palette.tagMember;
         const tagX = bx + b.bubbleWidth - PAD_X;
         svgParts.push(
-          `<text x="${tagX}" y="${y + NAME_FONT_SIZE}" text-anchor="end" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="${TAG_FONT_SIZE}" font-weight="500" fill="${tagColor}">${escapeXml(b.tagText)}</text>`
+          `<text x="${tagX}" y="${y + NAME_FONT_SIZE}" text-anchor="end" font-family="${FONT_SANS}" font-size="${TAG_FONT_SIZE}" font-weight="500" fill="${tagColor}">${escapeXml(b.tagText)}</text>`
         );
       }
       y += NAME_FONT_SIZE + 8;
@@ -859,7 +863,7 @@ export async function renderQuoteSticker(
       svgParts.push(
         `<rect x="${innerX}" y="${y}" width="${replyW}" height="52" rx="8" fill="${palette.replyBg}"/>` +
         `<rect x="${innerX}" y="${y}" width="4" height="52" rx="2" fill="${palette.replyAccent}"/>` +
-        `<text x="${innerX + 12}" y="${y + 20}" font-family="Noto Sans CJK SC, DejaVu Sans, sans-serif" font-size="17" font-weight="700" fill="${palette.replyAccent}">${escapeXml(b.replyName)}</text>`
+        `<text x="${innerX + 12}" y="${y + 20}" font-family="${FONT_SANS}" font-size="17" font-weight="700" fill="${palette.replyAccent}">${escapeXml(b.replyName)}</text>`
       );
       renderLines(b.replyTextLines, innerX + 12, y + 24, REPLY_FONT_SIZE, REPLY_LINE_HEIGHT, palette.text);
       y += 54 + (b.mediaObj || b.bodyLines.length ? 10 : 0);

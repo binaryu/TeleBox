@@ -105,6 +105,23 @@ test("renders standalone sticker with header bubble", async () => {
   assert.ok(meta.height && meta.height <= 512);
 });
 
+test("renders Unicode fancy script/fraktur/double-struck text and symbols", async () => {
+  const webp = await renderQuoteSticker(
+    [
+      {
+        sender: { id: 123, name: "𝓗𝓮𝓵𝓵𝓸 ✦", firstName: "𝓗", senderTag: "𝔙ℑ𝔓", senderTagRole: "admin" },
+        showAvatar: true,
+        text: "花体测试：𝓗𝓮𝓵𝓵𝓸 𝔗𝔢𝔩𝔢𝔅𝔬𝔵 𝕋𝕖𝕤𝕥 𝒜𝒷𝒸 ♡",
+      },
+    ],
+    { emojiCacheDir: os.tmpdir() }
+  );
+
+  const meta = await sharp(webp).metadata();
+  assert.equal(meta.format, "webp");
+  assert.ok(meta.width && meta.width <= 512);
+});
+
 test("aborts immediately when signal is already aborted", async () => {
   const controller = new AbortController();
   controller.abort(new Error("cancelled"));
