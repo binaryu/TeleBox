@@ -7,7 +7,9 @@
     "tpm": "node scripts/run-tsx.cjs ./src/plugin/tpm.ts",
     "dev": "NODE_ENV=development node scripts/run-tsx.cjs ./src/index.ts",
     "leech:smoke": "node scripts/run-tsx.cjs ./scripts/leech-smoke.ts",
-    "precompile": "node scripts/precompile-plugins.cjs"
+    "precompile": "node scripts/precompile-plugins.cjs",
+    "test": "node --import tsx --test scripts/command-response.test.ts",
+    "check:plugin": "node --import tsx scripts/check-plugin.ts"
   },
   "repository": {
     "type": "git",

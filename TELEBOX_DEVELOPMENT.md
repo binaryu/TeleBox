@@ -2014,6 +2014,30 @@ Telegram 指令的原消息会在派发时删除。`cmdHandlers` 内的 `msg.edi
 
 需要支持 `.stop` 的指令，在 `commandTasks` 中声明，例如 `ai: { timeoutMs: 120_000 }`。将 `getCommandSignal()` 传给网络请求或子进程，并在重试及写入前检查取消。未声明的维护指令不会被强停。手动停止只发一条总回执；任务超时则在原对话发一条回执。
 
+#### 常见模式速查
+
+```typescript
+// 1) 普通命令：await 所有异步后用最后一次 msg.edit() 收尾
+await doWork();
+await msg.edit({ text: "✅ 完成", parseMode: "html" });
+
+// 2) 流式 / 实时进度：先 msg.respond() 拿到真实消息，再编辑该消息
+const live = await msg.respond({ message: "⏳ 生成中..." });
+if (live) {
+  await live.edit({ text: "✅ 生成完成" });
+}
+
+// 3) 发文件收尾：显式 msg.delete() 清空前置状态缓冲，避免多发一条文本
+await msg.edit({ text: "⏳ 正在上传..." });
+await msg.client?.sendFile(msg.peerId, { file: filePath });
+await msg.delete();
+
+// 4) 支持 .stop 的长任务：声明 commandTasks 并传递 getCommandSignal()
+// commandTasks = { fetch: { timeoutMs: 60_000 } };
+const signal = getCommandSignal();
+await axios.get(url, { signal });
+```
+
 ### 📦 配置管理框架
 
 ```typescript
