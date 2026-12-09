@@ -150,22 +150,23 @@ const NAME_COLORS_DARK = ["#ff8882", "#ffd06b", "#b694f6", "#7be085", "#6be0dd",
 const NAME_COLORS_LIGHT = ["#d64541", "#c97a16", "#7b4fe0", "#229a47", "#14999b", "#1d74d6", "#c43f8e"];
 
 const STICKER_MAX_WIDTH = 512;
-const AVATAR_SIZE = 60;
-const AVATAR_GAP = 12;
+const AVATAR_SIZE = 54;
+const AVATAR_GAP = 10;
 const BUBBLE_X = AVATAR_SIZE + AVATAR_GAP;
 const MAX_BUBBLE_WIDTH = STICKER_MAX_WIDTH - BUBBLE_X;
-const PAD_X = 22;
-const PAD_Y = 16;
+const PAD_X = 16;
+const PAD_Y = 14;
 const MAX_CONTENT_WIDTH = MAX_BUBBLE_WIDTH - PAD_X * 2;
-const NAME_FONT_SIZE = 23;
-const BODY_FONT_SIZE = 28;
-const BODY_LINE_HEIGHT = 38;
-const REPLY_FONT_SIZE = 20;
-const REPLY_LINE_HEIGHT = 27;
-const TAG_FONT_SIZE = 16;
+const NAME_FONT_SIZE = 20;
+const BODY_FONT_SIZE = 23;
+const BODY_LINE_HEIGHT = 32;
+const BLANK_LINE_HEIGHT = 16;
+const REPLY_FONT_SIZE = 18;
+const REPLY_LINE_HEIGHT = 24;
+const TAG_FONT_SIZE = 15;
 const TAG_PAD_X = 10;
-const TAG_PILL_HEIGHT = 25;
-const STATUS_ICON_SIZE = 22;
+const TAG_PILL_HEIGHT = 24;
+const STATUS_ICON_SIZE = 20;
 
 const FONT_SANS = "Noto Sans, Noto Sans CJK SC, DejaVu Sans, Noto Sans Math, Noto Sans Symbols2, STIXGeneral, Symbola, sans-serif";
 const FONT_MONO = "Noto Sans Mono, DejaVu Sans Mono, Noto Sans CJK SC, Noto Sans Math, Symbola, monospace";
@@ -220,18 +221,18 @@ function senderColor(senderId: number, theme: QuoteTheme): string {
 
 function charWidth(ch: string, fontSize: number, bold: boolean, mono: boolean): number {
   if (isEmojiGrapheme(ch)) return fontSize * 1.15;
-  if (CJK_OR_FULLWIDTH_RE.test(ch)) return fontSize * (bold ? 1.04 : 1.0);
+  if (CJK_OR_FULLWIDTH_RE.test(ch)) return fontSize * 1.20;
   const cp = ch.codePointAt(0) ?? 0;
   // Mathematical Alphanumeric Symbols (fancy/script/fraktur/double-struck) & enclosed/symbol blocks.
-  if (cp >= 0x1d400 && cp <= 0x1d7ff) return fontSize * 0.85;
-  if ((cp >= 0x2460 && cp <= 0x27bf) || (cp >= 0x1f100 && cp <= 0x1f1ff)) return fontSize * 0.92;
-  if (mono) return fontSize * 0.62;
-  if (ch === " ") return fontSize * 0.30;
-  if ("ilI.,:;!'|`".includes(ch)) return fontSize * 0.34;
-  if ("fjrt()-[]{}".includes(ch)) return fontSize * 0.42;
-  if ("MWwm@%#&".includes(ch)) return fontSize * 0.86;
-  if (ch >= "A" && ch <= "Z") return fontSize * 0.68;
-  return fontSize * (bold ? 0.59 : 0.55);
+  if (cp >= 0x1d400 && cp <= 0x1d7ff) return fontSize * 0.62;
+  if ((cp >= 0x2460 && cp <= 0x27bf) || (cp >= 0x1f100 && cp <= 0x1f1ff)) return fontSize * 0.95;
+  if (mono) return fontSize * 0.60;
+  if (ch === " ") return fontSize * 0.27;
+  if ("ilI.,:;!'|`".includes(ch)) return fontSize * 0.28;
+  if ("fjrt()-[]{}".includes(ch)) return fontSize * 0.38;
+  if ("MWwm@%#&".includes(ch)) return fontSize * 0.90;
+  if (ch >= "A" && ch <= "Z") return fontSize * (bold ? 0.68 : 0.64);
+  return fontSize * (bold ? 0.60 : 0.56);
 }
 
 function measureString(text: string, fontSize: number, bold = false, mono = false): number {
@@ -364,7 +365,10 @@ function sameStyle(a: StyleMask, b: StyleMask): boolean {
   );
 }
 
-/** Tokenize text + entities into wrapped lines preserving UTF-16 alignment. */
+const LINE_START_FORBIDDEN_RE = /^[，。！？；：、）》」』”’,.!?;:\])}]$/;
+const TOKEN_BREAK_CHAR_RE = /[\/\-_.?&=+#]/;
+
+/** Tokenize text + entities into wrapped lines preserving UTF-16 alignment and full sticker width. */
 function layoutTextLines(
   text: string,
   entities: QuoteEntity[],
@@ -396,7 +400,6 @@ function layoutTextLines(
       text: string;
       style: StyleMask;
       width: number;
-      breakable: boolean;
       customEmojiId?: string;
     }
 
@@ -408,7 +411,7 @@ function layoutTextLines(
 
     const flushWord = () => {
       if (!wordBuf || !wordStyle) return;
-      units.push({ kind: "text", text: wordBuf, style: wordStyle, width: wordWidth, breakable: false });
+      units.push({ kind: "text", text: wordBuf, style: wordStyle, width: wordWidth });
       wordBuf = "";
       wordWidth = 0;
       wordStyle = null;
@@ -424,7 +427,6 @@ function layoutTextLines(
         flushWord();
         const prev = units[units.length - 1];
         if (prev?.kind === "custom_emoji" && prev.customEmojiId === style.customEmojiId) {
-          // Part of the same custom emoji surrogate sequence.
           continue;
         }
         units.push({
@@ -432,7 +434,6 @@ function layoutTextLines(
           text: g,
           style,
           width: fontSize * 1.18,
-          breakable: true,
           customEmojiId: style.customEmojiId,
         });
         continue;
@@ -440,35 +441,36 @@ function layoutTextLines(
 
       if (isEmojiGrapheme(g)) {
         flushWord();
-        units.push({ kind: "emoji", text: g, style, width: fontSize * 1.15, breakable: true });
+        units.push({ kind: "emoji", text: g, style, width: fontSize * 1.15 });
         continue;
       }
 
       const w = charWidth(g, fontSize, style.bold, style.code);
       if (CJK_OR_FULLWIDTH_RE.test(g) || g === " " || g === "\t") {
         flushWord();
-        units.push({ kind: "text", text: g === "\t" ? "  " : g, style, width: w, breakable: true });
+        units.push({ kind: "text", text: g === "\t" ? "  " : g, style, width: w });
         continue;
       }
 
       if (wordStyle && sameStyle(wordStyle, style) && wordWidth + w <= maxWidth) {
         wordBuf += g;
         wordWidth += w;
+        if (TOKEN_BREAK_CHAR_RE.test(g)) flushWord();
       } else {
         flushWord();
         wordBuf = g;
         wordWidth = w;
         wordStyle = style;
+        if (TOKEN_BREAK_CHAR_RE.test(g)) flushWord();
       }
     }
     flushWord();
 
-    // Pack units into wrapped lines.
+    // Pack units into wrapped lines up to `maxWidth`.
     let currentSegments: TextSegment[] = [];
     let currentWidth = 0;
 
     const pushLine = () => {
-      // Trim trailing whitespace on wrapped line.
       while (currentSegments.length > 0) {
         const last = currentSegments[currentSegments.length - 1];
         if (last.kind === "text" && last.text.trim() === "") {
@@ -499,10 +501,16 @@ function layoutTextLines(
         continue;
       }
       if (currentWidth > 0 && currentWidth + unit.width > maxWidth) {
+        // Keep closing/trailing punctuation attached to the current line when it barely overflows.
+        if (unit.kind === "text" && LINE_START_FORBIDDEN_RE.test(unit.text) && currentWidth + unit.width <= maxWidth + fontSize * 0.45) {
+          appendSegment({ kind: "text", text: unit.text, style: unit.style, width: unit.width });
+          pushLine();
+          continue;
+        }
+        // If an ASCII word/token overflows the end of the line, wrap it cleanly onto the next line.
         pushLine();
         if (unit.kind === "text" && unit.text === " ") continue;
       }
-      // Split an oversized single ASCII token across lines if necessary.
       if (unit.kind === "text" && unit.width > maxWidth) {
         for (const ch of splitGraphemes(unit.text)) {
           const cw = charWidth(ch, fontSize, unit.style.bold, unit.style.code);
@@ -548,7 +556,7 @@ async function prepareAvatar(avatar: Buffer | undefined, sender: QuoteSender, th
   const svg = Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${AVATAR_SIZE}" height="${AVATAR_SIZE}">` +
       `<circle cx="${AVATAR_SIZE / 2}" cy="${AVATAR_SIZE / 2}" r="${AVATAR_SIZE / 2}" fill="${bg}"/>` +
-      `<text x="${AVATAR_SIZE / 2}" y="${AVATAR_SIZE / 2 + 10}" text-anchor="middle" font-family="${FONT_SANS}" font-size="28" font-weight="700" fill="#ffffff">${escapeXml(label)}</text>` +
+      `<text x="${AVATAR_SIZE / 2}" y="${AVATAR_SIZE / 2 + 9}" text-anchor="middle" font-family="${FONT_SANS}" font-size="25" font-weight="700" fill="#ffffff">${escapeXml(label)}</text>` +
     `</svg>`
   );
   return sharp(svg).png().toBuffer();
@@ -684,7 +692,7 @@ interface PreparedBlock {
   for (let i = 0; i < messages.length; i++) {
     throwIfAborted(signal);
     const m = messages[i];
-    const gap = i === 0 ? 0 : m.showAvatar ? 10 : 6;
+    const gap = i === 0 ? 0 : m.showAvatar ? 10 : 5;
     cursorY += gap;
 
     const avatarPng = m.showAvatar ? await prepareAvatar(m.sender.avatar, m.sender, theme) : undefined;
@@ -723,20 +731,27 @@ interface PreparedBlock {
     collectEmojis(bodyLines);
     collectEmojis(replyTextLines);
 
+    const hasWrappedBody = Boolean(m.text && bodyLines.length > m.text.split(/\r?\n/).length);
     const headerWidth = m.showAvatar ? nameWidth + badgeWidth + (tagPillWidth ? 16 + tagPillWidth : 0) : 0;
     const replyWidth = replyName
       ? Math.max(measureString(replyName, REPLY_FONT_SIZE, true, false), replyTextLines[0]?.width ?? 0) + 20
       : 0;
-    const bodyMaxWidth = bodyLines.reduce((max, l) => Math.max(max, l.width), 0);
+    const bodyMaxWidth = hasWrappedBody
+      ? MAX_CONTENT_WIDTH
+      : bodyLines.reduce((max, l) => Math.max(max, l.width), 0);
     const mediaW = mediaObj?.width ?? 0;
-    const contentWidth = Math.min(MAX_CONTENT_WIDTH, Math.max(headerWidth, replyWidth, bodyMaxWidth, mediaW, 216));
-    const bubbleWidth = Math.max(260, Math.ceil(contentWidth + PAD_X * 2));
+    const contentWidth = Math.min(MAX_CONTENT_WIDTH, Math.max(headerWidth, replyWidth, bodyMaxWidth, mediaW, 120));
+    const bubbleWidth = Math.max(156, Math.ceil(contentWidth + PAD_X * 2));
 
     let bubbleHeight = PAD_Y * 2;
-    if (m.showAvatar) bubbleHeight += Math.max(NAME_FONT_SIZE + 4, TAG_PILL_HEIGHT) + 8;
-    if (replyName) bubbleHeight += 54 + (mediaObj || bodyLines.length ? 10 : 0);
-    if (mediaObj) bubbleHeight += mediaObj.height + (bodyLines.length ? 10 : 0);
-    if (bodyLines.length > 0) bubbleHeight += bodyLines.length * BODY_LINE_HEIGHT;
+    if (m.showAvatar) bubbleHeight += Math.max(NAME_FONT_SIZE + 4, TAG_PILL_HEIGHT) + 6;
+    if (replyName) bubbleHeight += 48 + (mediaObj || bodyLines.length ? 8 : 0);
+    if (mediaObj) bubbleHeight += mediaObj.height + (bodyLines.length ? 8 : 0);
+    if (bodyLines.length > 0) {
+      for (const line of bodyLines) {
+        bubbleHeight += line.segments.length === 0 ? BLANK_LINE_HEIGHT : BODY_LINE_HEIGHT;
+      }
+    }
     if (!m.showAvatar && !replyName && !mediaObj && bodyLines.length === 0) {
       bubbleHeight += BODY_LINE_HEIGHT;
     }
@@ -835,10 +850,16 @@ interface PreparedBlock {
     lineHeight: number,
     defaultFill: string
   ) => {
+    let cursorLineY = startY;
     for (let li = 0; li < lines.length; li++) {
       const line = lines[li];
+      if (line.segments.length === 0) {
+        cursorLineY += BLANK_LINE_HEIGHT;
+        continue;
+      }
       let x = startX;
-      const baselineY = startY + li * lineHeight + fontSize;
+      const baselineY = cursorLineY + fontSize;
+      cursorLineY += lineHeight;
 
       for (const seg of line.segments) {
         if (seg.kind === "custom_emoji" && seg.customEmojiId) {
@@ -941,23 +962,23 @@ interface PreparedBlock {
           `<text x="${tagTextX}" y="${tagBaselineY}" text-anchor="middle" font-family="${FONT_SANS}" font-size="${TAG_FONT_SIZE}" font-weight="500" fill="${tagTextColor}">${escapeXml(b.tagText)}</text>`
         );
       }
-      y += rowHeight + 8;
+      y += rowHeight + 6;
     }
 
     if (b.replyName) {
       const replyW = b.bubbleWidth - PAD_X * 2;
       svgParts.push(
-        `<rect x="${innerX}" y="${y}" width="${replyW}" height="52" rx="8" fill="${palette.replyBg}"/>` +
-        `<rect x="${innerX}" y="${y}" width="4" height="52" rx="2" fill="${palette.replyAccent}"/>` +
-        `<text x="${innerX + 12}" y="${y + 20}" font-family="${FONT_SANS}" font-size="17" font-weight="700" fill="${palette.replyAccent}">${escapeXml(b.replyName)}</text>`
+        `<rect x="${innerX}" y="${y}" width="${replyW}" height="46" rx="7" fill="${palette.replyBg}"/>` +
+        `<rect x="${innerX}" y="${y}" width="3.5" height="46" rx="1.75" fill="${palette.replyAccent}"/>` +
+        `<text x="${innerX + 11}" y="${y + 18}" font-family="${FONT_SANS}" font-size="15" font-weight="700" fill="${palette.replyAccent}">${escapeXml(b.replyName)}</text>`
       );
-      renderLines(b.replyTextLines, innerX + 12, y + 24, REPLY_FONT_SIZE, REPLY_LINE_HEIGHT, palette.text);
-      y += 54 + (b.mediaObj || b.bodyLines.length ? 10 : 0);
+      renderLines(b.replyTextLines, innerX + 11, y + 21, REPLY_FONT_SIZE, REPLY_LINE_HEIGHT, palette.text);
+      y += 48 + (b.mediaObj || b.bodyLines.length ? 8 : 0);
     }
 
     if (b.mediaObj) {
       pushComposite(b.mediaObj.png, innerX, y, b.mediaObj.width, b.mediaObj.height);
-      y += b.mediaObj.height + (b.bodyLines.length ? 10 : 0);
+      y += b.mediaObj.height + (b.bodyLines.length ? 8 : 0);
     }
 
     if (b.bodyLines.length > 0) {

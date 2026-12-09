@@ -652,7 +652,7 @@ class YvluPlugin extends Plugin {
       throwIfAborted(signal);
       let messages = await client.getMessages(replied.peerId, {
         offsetId: replied.id - 1,
-        limit: count,
+        limit: pickPositions ? count : count > 1 ? count + 5 : 1,
         reverse: true,
         ...(pickPositions ? { maxId: msg.id } : {}),
       });
@@ -666,6 +666,17 @@ class YvluPlugin extends Plugin {
           ).values()
         ).sort((a, b) => a.id - b.id);
         messages = selectPickedMessages(ordered, pickPositions) as typeof messages;
+      } else {
+        const filtered = Array.from(
+          new Map(
+            [replied, ...messages]
+              .filter((m) => m.id >= replied.id && !(m instanceof Api.MessageService))
+              .map((m) => [m.id, m])
+          ).values()
+        )
+          .sort((a, b) => a.id - b.id)
+          .slice(0, count);
+        messages = filtered as typeof messages;
       }
 
       if (!messages || messages.length === 0) {
@@ -691,8 +702,8 @@ class YvluPlugin extends Plugin {
           if (!fwdSender) fwdSender = await message.forward?.getSender().catch(() => undefined);
           if (!fwdSender) fwdSender = await resolveForwardSender(message.fwdFrom, client);
           sender = fwdSender;
-        } else if (sender instanceof Api.User && sender.min && message.fromId) {
-          sender = (await client.getEntity(message.fromId).catch(() => sender)) ?? sender;
+        } else if (sender instanceof Api.User && sender.min && (message.fromId || message.peerId)) {
+          sender = (await client.getEntity(message.fromId || message.peerId).catch(() => sender)) ?? sender;
         }
         if (!sender) {
           await msg.edit({ text: "无法获取消息发送者信息" });

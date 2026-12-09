@@ -178,6 +178,39 @@ test("renders owner purple pill, admin green pill, premium star, verified and gi
   assert.ok(hasGold, "expected gold gift status icon pixels");
 });
 
+test("wraps long CJK, URLs, and blank paragraphs cleanly across full 512px sticker width", async () => {
+  const webp = await renderQuoteSticker(
+    [
+      {
+        sender: { id: 88, name: "长文测试" },
+        showAvatar: true,
+        text: "这一段中文需要按贴纸的最大可用宽度来尽量铺满再换行，而且标点符号不能孤立掉到行首。\n\n参考链接 https://github.com/binaryu/TeleBox/blob/main/src/plugin/yvlu.ts",
+      },
+    ],
+    { emojiCacheDir: os.tmpdir() }
+  );
+
+  const meta = await sharp(webp).metadata();
+  assert.equal(meta.format, "webp");
+  assert.equal(meta.width, 512);
+  assert.ok(meta.height && meta.height <= 512);
+
+  // Verify the rightmost columns inside the bubble keep horizontal padding (transparent margin outside/clean right pad).
+  const { data, info } = await sharp(webp).raw().toBuffer({ resolveWithObject: true });
+  let textMaxX = 0;
+  for (let y = 0; y < info.height; y++) {
+    for (let x = 64; x < info.width; x++) {
+      const i = (y * info.width + x) * 4;
+      // Bright text pixels vs dark bubble (#1b1429 => r=27, g=20, b=41).
+      if (data[i] > 120 || data[i + 1] > 120 || data[i + 2] > 140) {
+        if (x > textMaxX) textMaxX = x;
+      }
+    }
+  }
+  assert.ok(textMaxX <= 512 - 12, `expected textMaxX (${textMaxX}) to stay inside bubble right padding`);
+  assert.ok(textMaxX >= 420, `expected textMaxX (${textMaxX}) to utilize full sticker width`);
+});
+
 test("aborts immediately when signal is already aborted", async () => {
   const controller = new AbortController();
   controller.abort(new Error("cancelled"));
