@@ -220,11 +220,11 @@ function senderColor(senderId: number, theme: QuoteTheme): string {
 }
 
 function charWidth(ch: string, fontSize: number, bold: boolean, mono: boolean): number {
-  if (isEmojiGrapheme(ch)) return fontSize * 1.15;
-  if (CJK_OR_FULLWIDTH_RE.test(ch)) return fontSize * 1.20;
+  if (isEmojiGrapheme(ch)) return fontSize * 1.12;
+  if (CJK_OR_FULLWIDTH_RE.test(ch)) return fontSize * (bold ? 1.04 : 1.00);
   const cp = ch.codePointAt(0) ?? 0;
   // Mathematical Alphanumeric Symbols (fancy/script/fraktur/double-struck) & enclosed/symbol blocks.
-  if (cp >= 0x1d400 && cp <= 0x1d7ff) return fontSize * 0.62;
+  if (cp >= 0x1d400 && cp <= 0x1d7ff) return fontSize * 0.58;
   if ((cp >= 0x2460 && cp <= 0x27bf) || (cp >= 0x1f100 && cp <= 0x1f1ff)) return fontSize * 0.95;
   if (mono) return fontSize * 0.60;
   if (ch === " ") return fontSize * 0.27;
@@ -232,7 +232,7 @@ function charWidth(ch: string, fontSize: number, bold: boolean, mono: boolean): 
   if ("fjrt()-[]{}".includes(ch)) return fontSize * 0.38;
   if ("MWwm@%#&".includes(ch)) return fontSize * 0.90;
   if (ch >= "A" && ch <= "Z") return fontSize * (bold ? 0.68 : 0.64);
-  return fontSize * (bold ? 0.60 : 0.56);
+  return fontSize * (bold ? 0.59 : 0.56);
 }
 
 function measureString(text: string, fontSize: number, bold = false, mono = false): number {
@@ -731,14 +731,11 @@ interface PreparedBlock {
     collectEmojis(bodyLines);
     collectEmojis(replyTextLines);
 
-    const hasWrappedBody = Boolean(m.text && bodyLines.length > m.text.split(/\r?\n/).length);
     const headerWidth = m.showAvatar ? nameWidth + badgeWidth + (tagPillWidth ? 16 + tagPillWidth : 0) : 0;
     const replyWidth = replyName
       ? Math.max(measureString(replyName, REPLY_FONT_SIZE, true, false), replyTextLines[0]?.width ?? 0) + 20
       : 0;
-    const bodyMaxWidth = hasWrappedBody
-      ? MAX_CONTENT_WIDTH
-      : bodyLines.reduce((max, l) => Math.max(max, l.width), 0);
+    const bodyMaxWidth = bodyLines.reduce((max, l) => Math.max(max, l.width), 0);
     const mediaW = mediaObj?.width ?? 0;
     const contentWidth = Math.min(MAX_CONTENT_WIDTH, Math.max(headerWidth, replyWidth, bodyMaxWidth, mediaW, 120));
     const bubbleWidth = Math.max(156, Math.ceil(contentWidth + PAD_X * 2));
