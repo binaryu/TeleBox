@@ -14,6 +14,7 @@ import {
   renderQuoteSticker,
   type QuoteEntity,
   type QuoteMessageInput,
+  type QuoteReaction,
   type QuoteReplyBlock,
   type QuoteTheme,
 } from "@utils/yvlu/quoteRenderer";
@@ -28,6 +29,30 @@ interface YvluConfig {
   stickerSetShortName: string;
   theme?: QuoteTheme;
   showProgress?: boolean;
+  showTime?: boolean;
+}
+
+const FALLBACK_PEER_COLORS: Array<{ dark: string; light: string }> = [
+  { dark: "#ff8882", light: "#d64541" },
+  { dark: "#ffd06b", light: "#c97a16" },
+  { dark: "#b694f6", light: "#7b4fe0" },
+  { dark: "#7be085", light: "#229a47" },
+  { dark: "#6be0dd", light: "#14999b" },
+  { dark: "#73b9ff", light: "#1d74d6" },
+  { dark: "#f691c7", light: "#c43f8e" },
+];
+
+function intToHexColor(colorInt: number): string {
+  return `#${(colorInt & 0xffffff).toString(16).padStart(6, "0")}`;
+}
+
+function formatMessageTime(dateSec?: number, editDateSec?: number, editHide?: boolean): string | undefined {
+  if (!dateSec) return undefined;
+  const d = new Date(dateSec * 1000);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const hhmm = `${hh}:${mm}`;
+  return editDateSec && !editHide ? `已编辑 ${hhmm}` : hhmm;
 }
 
 function hashCode(s: string): number {
@@ -136,19 +161,23 @@ async function normalizeImageFrame(buffer: Buffer, signal?: AbortSignal): Promis
   }
 }
 
-async function extractMessageMediaFrame(message: Api.Message, signal?: AbortSignal): Promise<{ buffer?: Buffer; isSticker: boolean }> {
+async function extractMessageMediaFrame(
+  message: Api.Message,
+  signal?: AbortSignal
+): Promise<{ buffer?: Buffer; isSticker: boolean; isVideo: boolean; durationSec?: number }> {
   throwIfAborted(signal);
-  if (!message.media) return { isSticker: false };
+  if (!message.media) return { isSticker: false, isVideo: false };
 
   const doc = message.media instanceof Api.MessageMediaDocument ? (message.media.document as Api.Document | undefined) : undefined;
   const isSticker = Boolean(doc?.attributes?.some((a) => a instanceof Api.DocumentAttributeSticker));
+  const videoAttr = doc?.attributes?.find((a): a is Api.DocumentAttributeVideo => a instanceof Api.DocumentAttributeVideo);
   const mime = (doc?.mimeType || "").toLowerCase();
   const isPhoto = message.media instanceof Api.MessageMediaPhoto;
-  const isVideoOrGif = mime.startsWith("video/") || mime === "image/gif";
+  const isVideoOrGif = !isSticker && (mime.startsWith("video/") || mime === "image/gif" || Boolean(videoAttr));
   const isImageDoc = mime.startsWith("image/");
 
   if (!isPhoto && !isSticker && !isVideoOrGif && !isImageDoc) {
-    return { isSticker: false };
+    return { isSticker: false, isVideo: false };
   }
 
   const attempts: Array<{ thumb?: number }> = isSticker && (mime === "application/x-tgsticker" || mime === "video/webm")
@@ -163,12 +192,19 @@ async function extractMessageMediaFrame(message: Api.Message, signal?: AbortSign
       const data = await message.downloadMedia(opts);
       if (!Buffer.isBuffer(data) || !data.length) continue;
       const frame = await normalizeImageFrame(data, signal);
-      if (frame) return { buffer: frame, isSticker };
+      if (frame) {
+        return {
+          buffer: frame,
+          isSticker,
+          isVideo: isVideoOrGif,
+          durationSec: videoAttr?.duration,
+        };
+      }
     } catch (err) {
       if (isAbortError(err, signal)) throw err;
     }
   }
-  return { isSticker };
+  return { isSticker, isVideo: isVideoOrGif, durationSec: videoAttr?.duration };
 }
 
 function convertEntities(entities: Api.TypeMessageEntity[] | undefined): QuoteEntity[] {
@@ -182,6 +218,7 @@ function convertEntities(entities: Api.TypeMessageEntity[] | undefined): QuoteEn
     else if (entity instanceof Api.MessageEntityStrike) mapped.push({ ...base, type: "strikethrough" });
     else if (entity instanceof Api.MessageEntityCode) mapped.push({ ...base, type: "code" });
     else if (entity instanceof Api.MessageEntityPre) mapped.push({ ...base, type: "pre" });
+    else if (entity instanceof Api.MessageEntityBlockquote) mapped.push({ ...base, type: "blockquote" });
     else if (entity instanceof Api.MessageEntityTextUrl) mapped.push({ ...base, type: "text_url" });
     else if (entity instanceof Api.MessageEntityUrl) mapped.push({ ...base, type: "url" });
     else if (entity instanceof Api.MessageEntityMention || entity instanceof Api.MessageEntityMentionName) {
@@ -352,7 +389,8 @@ const helpText = [
   "<b>2. 贴纸包与外观</b>",
   `• <code>${mainPrefix}y s</code> - 回复贴纸或图片，添加到个人贴纸包`,
   `• <code>${mainPrefix}y config sticker &lt;简称&gt;</code> - 设置贴纸包 ShortName`,
-  `• <code>${mainPrefix}y theme dark|light</code> - 切换深色/浅色主题`,
+  `• <code>${mainPrefix}y theme dark|purple|light</code> - 切换暗夜蓝/暗紫/浅色主题`,
+  `• <code>${mainPrefix}y time on|off</code> - 切换右下角消息时间戳`,
   `• <code>${mainPrefix}y progress on|off</code> - 切换生成中提示`,
   `• <code>${mainPrefix}y config</code> - 查看当前配置`,
 ].join("\n");
@@ -361,9 +399,12 @@ class YvluPlugin extends Plugin {
   description = helpText;
   commandTasks = { y: { timeoutMs: 60_000 } };
 
-  private config: YvluConfig = { stickerSetShortName: "", theme: "dark", showProgress: false };
+  private config: YvluConfig = { stickerSetShortName: "", theme: "dark", showProgress: false, showTime: true };
   private configPath = "";
   private readonly customEmojiCache = new Map<string, Buffer>();
+  private readonly peerColorMap = new Map<number, { dark: string; light: string }>();
+  private peerColorsLoaded = false;
+  private readonly botUsernameCache = new Map<string, string | undefined>();
 
   private loadConfig(): void {
     try {
@@ -372,10 +413,12 @@ class YvluPlugin extends Plugin {
       }
       if (!fs.existsSync(this.configPath)) return;
       const parsed = JSON.parse(fs.readFileSync(this.configPath, "utf8")) as Partial<YvluConfig>;
+      const theme: QuoteTheme = parsed.theme === "light" ? "light" : parsed.theme === "purple" ? "purple" : "dark";
       this.config = {
         stickerSetShortName: parsed.stickerSetShortName || "",
-        theme: parsed.theme === "light" ? "light" : "dark",
+        theme,
         showProgress: Boolean(parsed.showProgress),
+        showTime: parsed.showTime !== false,
       };
     } catch (error) {
       console.error("[yvlu] 加载配置失败:", error);
@@ -403,7 +446,7 @@ class YvluPlugin extends Plugin {
         await this.handleConfig(msg, args.slice(2));
         return;
       }
-      if (subCmd === "theme" || subCmd === "progress") {
+      if (subCmd === "theme" || subCmd === "progress" || subCmd === "time") {
         await this.handleConfig(msg, [subCmd, ...args.slice(2)]);
         return;
       }
@@ -424,13 +467,15 @@ class YvluPlugin extends Plugin {
         "<b>📋 YVLU 当前配置</b>",
         "",
         `<b>渲染模式:</b> <code>纯本地 (sharp + SVG)</code>`,
-        `<b>外观主题:</b> <code>${this.config.theme === "light" ? "light (浅色)" : "dark (深色)"}</code>`,
+        `<b>外观主题:</b> <code>${this.config.theme === "light" ? "light (浅色)" : this.config.theme === "purple" ? "purple (暗紫)" : "dark (TG 暗夜蓝)"}</code>`,
+        `<b>消息时间:</b> <code>${this.config.showTime !== false ? "开启" : "关闭"}</code>`,
         `<b>生成提示:</b> <code>${this.config.showProgress ? "开启" : "关闭"}</code>`,
         `<b>贴纸包名称:</b> <code>${htmlEscape(shortName || "(未设置)")}</code>`,
         shortName ? `<b>贴纸包链接:</b> t.me/addstickers/${htmlEscape(shortName)}` : "",
         "",
         `<code>${mainPrefix}y config sticker 名称</code>`,
-        `<code>${mainPrefix}y theme dark|light</code>`,
+        `<code>${mainPrefix}y theme dark|purple|light</code>`,
+        `<code>${mainPrefix}y time on|off</code>`,
         `<code>${mainPrefix}y progress on|off</code>`,
       ].filter(Boolean);
       await msg.edit({ text: lines.join("\n"), parseMode: "html" });
@@ -439,14 +484,27 @@ class YvluPlugin extends Plugin {
 
     const sub = args[0].toLowerCase();
     if (sub === "theme") {
-      const value = args[1]?.toLowerCase();
-      if (value !== "dark" && value !== "light") {
-        await msg.edit({ text: `用法：<code>${mainPrefix}y theme dark|light</code>`, parseMode: "html" });
+      const raw = args[1]?.toLowerCase();
+      const value = raw === "night" ? "dark" : raw;
+      if (value !== "dark" && value !== "purple" && value !== "light") {
+        await msg.edit({ text: `用法：<code>${mainPrefix}y theme dark|purple|light</code>`, parseMode: "html" });
         return;
       }
       this.config.theme = value;
       this.saveConfig();
       await msg.edit({ text: `✅ 语录主题已切换为 <code>${value}</code>`, parseMode: "html" });
+      return;
+    }
+
+    if (sub === "time") {
+      const value = args[1]?.toLowerCase();
+      if (value !== "on" && value !== "off") {
+        await msg.edit({ text: `用法：<code>${mainPrefix}y time on|off</code>`, parseMode: "html" });
+        return;
+      }
+      this.config.showTime = value === "on";
+      this.saveConfig();
+      await msg.edit({ text: `✅ 消息时间戳已${this.config.showTime ? "开启" : "关闭"}` });
       return;
     }
 
@@ -484,6 +542,63 @@ class YvluPlugin extends Plugin {
     await msg.edit({ text: `❌ 未知配置项：<code>${htmlEscape(sub)}</code>`, parseMode: "html" });
   }
 
+  private async ensurePeerColors(client: NonNullable<Api.Message["client"]>, signal?: AbortSignal): Promise<void> {
+    if (this.peerColorsLoaded) return;
+    this.peerColorsLoaded = true;
+    throwIfAborted(signal);
+    try {
+      const res = await client.invoke(new Api.help.GetPeerColors({ hash: 0 }));
+      if (res instanceof Api.help.PeerColors) {
+        for (const opt of res.colors) {
+          if (!(opt instanceof Api.help.PeerColorOption)) continue;
+          const lightNum = opt.colors instanceof Api.help.PeerColorSet ? opt.colors.colors[0] : undefined;
+          const darkNum = opt.darkColors instanceof Api.help.PeerColorSet ? opt.darkColors.colors[0] : lightNum;
+          if (darkNum !== undefined || lightNum !== undefined) {
+            this.peerColorMap.set(opt.colorId, {
+              dark: intToHexColor(darkNum ?? lightNum!),
+              light: intToHexColor(lightNum ?? darkNum!),
+            });
+          }
+        }
+      }
+    } catch (err) {
+      if (isAbortError(err, signal)) throw err;
+    }
+  }
+
+  private resolveSenderColorHex(sender: any, theme: QuoteTheme): string | undefined {
+    const colorObj = sender?.color;
+    if (colorObj instanceof Api.PeerColorCollectible) {
+      const n = theme === "light" ? colorObj.accentColor : colorObj.darkAccentColor ?? colorObj.accentColor;
+      return n !== undefined ? intToHexColor(n) : undefined;
+    }
+    if (colorObj instanceof Api.PeerColor && colorObj.color !== undefined) {
+      const entry = this.peerColorMap.get(colorObj.color) ?? FALLBACK_PEER_COLORS[colorObj.color % FALLBACK_PEER_COLORS.length];
+      return theme === "light" ? entry?.light : entry?.dark;
+    }
+    return undefined;
+  }
+
+  private async resolveViaBotUsername(
+    client: NonNullable<Api.Message["client"]>,
+    viaBotId: unknown,
+    signal?: AbortSignal
+  ): Promise<string | undefined> {
+    if (!viaBotId) return undefined;
+    const key = String(viaBotId);
+    if (this.botUsernameCache.has(key)) return this.botUsernameCache.get(key);
+    throwIfAborted(signal);
+    try {
+      const ent = await client.getEntity(viaBotId as any);
+      const uname = (ent as { username?: string } | undefined)?.username;
+      this.botUsernameCache.set(key, uname);
+      return uname;
+    } catch {
+      this.botUsernameCache.set(key, undefined);
+      return undefined;
+    }
+  }
+
   private async resolveCustomEmojis(
     client: NonNullable<Api.Message["client"]>,
     messages: QuoteMessageInput[],
@@ -493,6 +608,11 @@ class YvluPlugin extends Plugin {
     for (const m of messages) {
       if (m.sender.statusEmojiId && !this.customEmojiCache.has(m.sender.statusEmojiId)) {
         ids.add(m.sender.statusEmojiId);
+      }
+      for (const r of m.reactions ?? []) {
+        if (r.customEmojiId && !this.customEmojiCache.has(r.customEmojiId)) {
+          ids.add(r.customEmojiId);
+        }
       }
       for (const e of m.entities ?? []) {
         if (e.type === "custom_emoji" && e.customEmojiId && !this.customEmojiCache.has(e.customEmojiId)) {
@@ -563,11 +683,13 @@ class YvluPlugin extends Plugin {
         const repliedMsg = await message.getReplyMessage();
         if (!repliedMsg?.message) return undefined;
         const sender = await repliedMsg.getSender().catch(() => undefined);
+        const theme = this.config.theme ?? "dark";
         return {
           name: sender ? entityDisplayName(sender) : "unknown",
           text: repliedMsg.message,
           entities: convertEntities(repliedMsg.entities),
           chatId: sender ? Number((sender as { id?: unknown }).id) || undefined : undefined,
+          accentColorHex: sender ? this.resolveSenderColorHex(sender, theme) : undefined,
         };
       } catch {
         return undefined;
@@ -688,6 +810,8 @@ class YvluPlugin extends Plugin {
       let prevSenderKey: string | null = null;
       const tagCache = new Map<string, { tag: string; role: "owner" | "admin" | "member" } | undefined>();
       const avatarCache = new Map<string, Buffer | undefined>();
+      const theme = this.config.theme ?? "dark";
+      await this.ensurePeerColors(client, signal);
 
       for (let i = 0; i < messages.length; i++) {
         throwIfAborted(signal);
@@ -697,11 +821,17 @@ class YvluPlugin extends Plugin {
           const peer = message.peerId || message.fromId;
           if (peer) sender = await client.getEntity(peer).catch(() => undefined);
         }
+
+        let forwardedFrom: string | undefined;
         if (message.fwdFrom) {
           let fwdSender: any = message.forward?.sender || message.forward?.chat;
           if (!fwdSender) fwdSender = await message.forward?.getSender().catch(() => undefined);
           if (!fwdSender) fwdSender = await resolveForwardSender(message.fwdFrom, client);
-          sender = fwdSender;
+          if (fwdSender) {
+            const fwdName = entityDisplayName(fwdSender);
+            if (!sender) sender = fwdSender;
+            else if (fwdName && fwdName !== "未知来源") forwardedFrom = fwdName;
+          }
         } else if (sender instanceof Api.User && sender.min && (message.fromId || message.peerId)) {
           sender = (await client.getEntity(message.fromId || message.peerId).catch(() => sender)) ?? sender;
         }
@@ -720,6 +850,8 @@ class YvluPlugin extends Plugin {
         }
         const isPremium = Boolean(sender.premium);
         const isVerified = Boolean(sender.verified);
+        const nameColorHex = this.resolveSenderColorHex(sender, theme);
+        const viaBot = i === 0 && customName ? undefined : await this.resolveViaBotUsername(client, message.viaBotId, signal);
 
         const rawId = sender.id?.toString();
         const senderKey = rawId || String(hashCode(entityDisplayName(sender) || `u_${i}`));
@@ -765,11 +897,29 @@ class YvluPlugin extends Plugin {
         }
 
         const replyBlock = includeReply ? await this.buildReplyBlock(client, message, signal) : undefined;
-        const { buffer: mediaBuf, isSticker } = await extractMessageMediaFrame(message, signal);
+        const { buffer: mediaBuf, isSticker, isVideo, durationSec } = await extractMessageMediaFrame(message, signal);
         const isStandaloneSticker = messages.length === 1 && isSticker && !text;
+
+        const reactions: QuoteReaction[] = [];
+        if (message.reactions instanceof Api.MessageReactions) {
+          for (const rc of message.reactions.results) {
+            if (rc.reaction instanceof Api.ReactionEmoji) {
+              reactions.push({ emoji: rc.reaction.emoticon, count: rc.count, chosen: rc.chosenOrder !== undefined });
+            } else if (rc.reaction instanceof Api.ReactionCustomEmoji) {
+              reactions.push({
+                customEmojiId: rc.reaction.documentId.toString(),
+                count: rc.count,
+                chosen: rc.chosenOrder !== undefined,
+              });
+            }
+          }
+        }
 
         const displayName = i === 0 && customName ? customName : entityDisplayName(sender);
         const senderTag = i === 0 && customTag ? customTag : groupTag?.tag;
+        const timestampText = this.config.showTime !== false
+          ? formatMessageTime(message.date, message.editDate, message.editHide)
+          : undefined;
 
         items.push({
           sender: {
@@ -783,13 +933,20 @@ class YvluPlugin extends Plugin {
             isPremium,
             isVerified,
             statusEmojiId,
+            nameColorHex: i === 0 && customName ? undefined : nameColorHex,
           },
           showAvatar,
           text,
           entities: convertEntities(entities),
           media: mediaBuf,
           isStandaloneSticker,
+          isVideoMedia: isVideo,
+          mediaDurationSec: durationSec,
           reply: replyBlock,
+          forwardedFrom: i === 0 && customName ? undefined : forwardedFrom,
+          viaBot,
+          timestampText,
+          reactions,
         });
       }
 

@@ -212,6 +212,78 @@ test("wraps long CJK, URLs, and blank paragraphs cleanly across full 512px stick
   assert.ok(rightGap >= 10 && rightGap <= 32, `expected balanced rightGap (${rightGap}), bubbleMaxX=${bubbleMaxX}, textMaxX=${textMaxX}`);
 });
 
+test("renders grouped bubbles with tail, PeerColor, forwarded/viaBot, truncation, pre/blockquote, reactions, timestamp, and video badge", async () => {
+  const emojiDir = fs.mkdtempSync(path.join(os.tmpdir(), "yvlu-emoji-full-"));
+  const firePng = await sharp({
+    create: { width: 16, height: 16, channels: 4, background: { r: 255, g: 100, b: 30, alpha: 1 } },
+  }).png().toBuffer();
+  fs.writeFileSync(path.join(emojiDir, "1f525.png"), firePng);
+
+  try {
+    const videoThumb = await sharp({
+      create: { width: 240, height: 140, channels: 3, background: { r: 30, g: 90, b: 140 } },
+    }).png().toBuffer();
+
+    const text1 = "这是一段引用内容\nconst ok = true;";
+    const webp = await renderQuoteSticker(
+      [
+        {
+          sender: {
+            id: 1,
+            name: "一个超级无敌非常长到一定会撞上右侧胶囊的测试昵称",
+            senderTag: "群主",
+            senderTagRole: "owner",
+            isPremium: true,
+            isVerified: true,
+            nameColorHex: "#ff9d5c",
+          },
+          showAvatar: true,
+          forwardedFrom: "Telegram 频道",
+          viaBot: "gif",
+          text: text1,
+          entities: [
+            { offset: 0, length: "这是一段引用内容".length, type: "blockquote" },
+            { offset: text1.indexOf("const"), length: "const ok = true;".length, type: "pre" },
+          ],
+          timestampText: "16:02",
+        },
+        {
+          sender: { id: 1, name: "同一发送者", nameColorHex: "#ff9d5c" },
+          showAvatar: false,
+          text: "连发第二条带视频和反应胶囊",
+          media: videoThumb,
+          isVideoMedia: true,
+          mediaDurationSec: 75,
+          timestampText: "已编辑 16:03",
+          reactions: [
+            { emoji: "🔥", count: 12, chosen: true },
+            { emoji: "🤡", count: 3, chosen: false },
+          ],
+        },
+      ],
+      { theme: "dark", emojiCacheDir: emojiDir }
+    );
+
+    const meta = await sharp(webp).metadata();
+    assert.equal(meta.format, "webp");
+    assert.ok(meta.width && meta.width <= 512);
+    assert.ok(meta.height && meta.height <= 512);
+
+    // Verify TG Night Blue (#182533) bubble background pixels are present.
+    const { data } = await sharp(webp).raw().toBuffer({ resolveWithObject: true });
+    let hasNightBlue = false;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 200 && Math.abs(data[i] - 0x18) <= 2 && Math.abs(data[i + 1] - 0x25) <= 2 && Math.abs(data[i + 2] - 0x33) <= 2) {
+        hasNightBlue = true;
+        break;
+      }
+    }
+    assert.ok(hasNightBlue, "expected TG Night Blue (#182533) bubble pixels");
+  } finally {
+    fs.rmSync(emojiDir, { recursive: true, force: true });
+  }
+});
+
 test("aborts immediately when signal is already aborted", async () => {
   const controller = new AbortController();
   controller.abort(new Error("cancelled"));
