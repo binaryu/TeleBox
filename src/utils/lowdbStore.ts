@@ -56,6 +56,12 @@ function jsonlPath(file: string): string {
   return file + ".jsonl";
 }
 
+export function storeExists(file: string): boolean {
+  if (file === ":memory:") return false;
+  const target = jsonlPath(file);
+  return fs.existsSync(target) || fs.existsSync(file);
+}
+
 function migrateLegacy(jsonl: string): void {
   if (fs.existsSync(jsonl)) return;
   const legacy = jsonl.slice(0, -".jsonl".length) + ".json";

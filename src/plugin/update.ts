@@ -8,6 +8,7 @@ import { getGlobalClient } from "@utils/runtimeManager";
 import { readDisplayVersion } from "@utils/teleboxInfoHelper";
 import { executeExit, ensureStatusMessage } from "./reload";
 import { commandReplyTarget, hasBufferedCommandResponse } from "@utils/commandResponse";
+import { openStore, storeExists } from "@utils/lowdbStore";
 import { updateAllPlugins } from "./tpm";
 import {
   restoreInputPeer,
@@ -218,11 +219,12 @@ interface PluginRecord {
   _updatedAt?: number;
 }
 
-function loadPluginDb(): Record<string, PluginRecord> {
+async function loadPluginDb(): Promise<Record<string, PluginRecord>> {
   try {
     const dbPath = path.join(process.cwd(), "assets", "tpm", "plugins.json");
-    if (!fs.existsSync(dbPath)) return {};
-    return JSON.parse(fs.readFileSync(dbPath, "utf8")) || {};
+    if (!storeExists(dbPath)) return {};
+    const db = await openStore<Record<string, PluginRecord>>(dbPath, {});
+    return JSON.parse(JSON.stringify(db.data)) || {};
   } catch {
     return {};
   }
@@ -267,7 +269,7 @@ async function fetchText(url: string, timeoutMs = 15000): Promise<string | null>
 
 /** true=有更新, false=已最新, null=无法检测 */
 async function checkPluginsUpdate(): Promise<boolean | null> {
-  const db = loadPluginDb();
+  const db = await loadPluginDb();
   const pending = Object.keys(db).filter((n) => db[n]?.url);
   if (pending.length === 0) return false;
 

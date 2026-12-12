@@ -6,7 +6,7 @@
 
 import fs from "fs";
 import path from "path";
-import { openStore, type Store } from "@utils/lowdbStore";
+import { openStore, storeExists, type Store } from "@utils/lowdbStore";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
 import { logger } from "@utils/logger";
 import {
@@ -181,6 +181,14 @@ function stringifyProvider(p: ParsedProvider, columns: string[]): string {
 // ============ AI Plugin (ai.ts) ============
 function registerAiPlugin(): void {
   const DB_PATH = path.join(createDirectoryInAssets("ai"), "config.json");
+  const defaultAiConfig = (): AiConfig => ({
+    configs: {},
+    currentChatTag: "", currentChatModel: "", currentSearchTag: "", currentSearchModel: "",
+    currentImageTag: "", currentImageModel: "", currentVideoTag: "", currentVideoModel: "",
+    imagePreview: false, videoPreview: false, videoAudio: false, videoDuration: 5,
+    prompt: "", collapse: false, timeout: 60000,
+    telegraphToken: "", telegraph: { enabled: false, limit: 10, list: [] },
+  });
 
   registerPanelSettings({
       id: "ai",
@@ -212,10 +220,11 @@ function registerAiPlugin(): void {
       { key: "timeout", label: "请求超时 (ms)", type: "number", min: 1000, max: 300000, default: 60000 },
     ],
     getValues: async () => {
-      if (!fs.existsSync(DB_PATH)) return {};
+      if (!storeExists(DB_PATH)) return {};
       try {
-        const raw = JSON.parse(fs.readFileSync(DB_PATH, "utf-8")) as AiConfig;
-        const configs = redactKeyField(raw.configs);
+        const store = await openStore<AiConfig>(DB_PATH, defaultAiConfig());
+        const raw = store.data;
+        const configs = redactKeyField(raw.configs || {});
         const columns = ["tag", "url", "key", "type", "stream", "responses"];
         const lines = Object.values(configs).map((c) => {
           const p: ParsedProvider = {
@@ -249,19 +258,9 @@ function registerAiPlugin(): void {
       }
     },
     setValues: async (patch: Record<string, unknown>) => {
-      let db: AiConfig;
-      if (fs.existsSync(DB_PATH)) {
-        db = JSON.parse(fs.readFileSync(DB_PATH, "utf-8")) as AiConfig;
-      } else {
-        db = {
-          configs: {},
-          currentChatTag: "", currentChatModel: "", currentSearchTag: "", currentSearchModel: "",
-          currentImageTag: "", currentImageModel: "", currentVideoTag: "", currentVideoModel: "",
-          imagePreview: false, videoPreview: false, videoAudio: false, videoDuration: 5,
-          prompt: "", collapse: false, timeout: 60000,
-          telegraphToken: "", telegraph: { enabled: false, limit: 10, list: [] },
-        };
-      }
+      const store = await openStore<AiConfig>(DB_PATH, defaultAiConfig());
+      const db = store.data;
+      if (!db.configs) db.configs = {};
 
       if (typeof patch.providers === "string") {
         const lines = patch.providers.split("\n").filter((l) => l.trim());
@@ -293,7 +292,7 @@ function registerAiPlugin(): void {
         if (patch[f] !== undefined) (db as any)[f] = patch[f];
       }
 
-      fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
+      await store.write();
     },
   });
 }
@@ -424,6 +423,12 @@ function registerAitcPlugin(): void {
 // ============ UAI Plugin (uai.ts) ============
 function registerUaiPlugin(): void {
   const DB_PATH = path.join(createDirectoryInAssets("uai"), "config.json");
+  const defaultUaiConfig = (): UaiConfig => ({
+    providers: {},
+    prompts: {},
+    timeout: 120000,
+    collapse: true,
+  });
 
   registerPanelSettings({
     id: "uai",
@@ -455,10 +460,11 @@ function registerUaiPlugin(): void {
       { key: "timeout", label: "请求超时 (ms)", type: "number", min: 5000, max: 300000, default: 120000 },
     ],
     getValues: async () => {
-      if (!fs.existsSync(DB_PATH)) return {};
+      if (!storeExists(DB_PATH)) return {};
       try {
-        const raw = JSON.parse(fs.readFileSync(DB_PATH, "utf-8")) as UaiConfig;
-        const providers = redactApiKeys(raw.providers);
+        const store = await openStore<UaiConfig>(DB_PATH, defaultUaiConfig());
+        const raw = store.data;
+        const providers = redactApiKeys(raw.providers || {});
         const columns = ["name", "base_url", "api_key", "model", "type", "auth_method"];
         const lines = Object.values(providers).map((p: any) => {
           const pp: ParsedProvider = { name: p.name || "", base_url: p.base_url || "", api_key: p.api_key || "••••••••", model: p.model || "", type: p.type || "", auth_method: p.auth_method || "" };
@@ -475,12 +481,9 @@ function registerUaiPlugin(): void {
       } catch { return {}; }
     },
     setValues: async (patch: Record<string, unknown>) => {
-      let db: UaiConfig;
-      if (fs.existsSync(DB_PATH)) {
-        db = JSON.parse(fs.readFileSync(DB_PATH, "utf-8")) as UaiConfig;
-      } else {
-        db = { providers: {}, prompts: {}, timeout: 120000, collapse: true };
-      }
+      const store = await openStore<UaiConfig>(DB_PATH, defaultUaiConfig());
+      const db = store.data;
+      if (!db.providers) db.providers = {};
 
       if (typeof patch.providers === "string") {
         const lines = patch.providers.split("\n").filter((l) => l.trim());
@@ -511,8 +514,7 @@ function registerUaiPlugin(): void {
       if (typeof patch.collapse === "boolean") db.collapse = patch.collapse;
       if (typeof patch.timeout === "number") db.timeout = patch.timeout;
 
-      fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-      fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
+      await store.write();
     },
   });
 }
@@ -548,7 +550,7 @@ function registerSumPlugin(): void {
       { key: "defaultPushTarget", label: "默认推送目标", type: "string", placeholder: "@channel 或 -100xxxxxx", description: "总结结果默认推送到的聊天" },
     ],
     getValues: async () => {
-      if (!fs.existsSync(DB_PATH)) return {};
+      if (!storeExists(DB_PATH)) return {};
       try {
         const db = await openStore(DB_PATH, {
           seq: "0", tasks: [],
@@ -678,10 +680,9 @@ function registerAgentPlugin(): void {
     icon?: string;
   }
 
-  const DEFAULT_CONFIG: AgentConfig = {
+  const defaultAgentConfig = (): AgentConfig => ({
     agent_schema_version: 3,
     providers: {},
-    default_provider: undefined,
     prompts: {},
     skill_raws: {},
     timeout: 120000,
@@ -690,7 +691,7 @@ function registerAgentPlugin(): void {
     conversation_context_limit: 20,
     zn_conversations: {},
     zn_workspaces: {},
-  };
+  });
 
   function redactAgentKeys(obj: Record<string, AgentProvider>): Record<string, AgentProvider> {
     const copy: Record<string, AgentProvider> = { ...obj };
@@ -728,9 +729,10 @@ function registerAgentPlugin(): void {
       { key: "icon", label: "状态图标", type: "string", placeholder: "🤖", description: "运行时显示的图标" },
     ],
     getValues: async () => {
-      if (!fs.existsSync(DB_PATH)) return {};
+      if (!storeExists(DB_PATH)) return {};
       try {
-        const raw = JSON.parse(fs.readFileSync(DB_PATH, "utf-8")) as AgentConfig;
+        const store = await openStore<AgentConfig>(DB_PATH, defaultAgentConfig());
+        const raw = store.data;
         const providers = redactAgentKeys(raw.providers || {});
         const columns = ["name", "base_url", "api_key", "model", "type"];
         const lines = Object.values(providers).map((p) => {
@@ -753,12 +755,8 @@ function registerAgentPlugin(): void {
       }
     },
     setValues: async (patch: Record<string, unknown>) => {
-      let db: AgentConfig;
-      if (fs.existsSync(DB_PATH)) {
-        db = JSON.parse(fs.readFileSync(DB_PATH, "utf-8")) as AgentConfig;
-      } else {
-        db = { ...DEFAULT_CONFIG };
-      }
+      const store = await openStore<AgentConfig>(DB_PATH, defaultAgentConfig());
+      const db = store.data;
 
       if (typeof patch.providers === "string") {
         const lines = patch.providers.split("\n").filter((l) => l.trim());
@@ -783,8 +781,14 @@ function registerAgentPlugin(): void {
         db.providers = newProviders;
       }
 
-      if (typeof patch.defaultProvider === "string") db.default_provider = patch.defaultProvider || undefined;
-      if (typeof patch.displayName === "string") db.zn_name = patch.displayName || undefined;
+      if (typeof patch.defaultProvider === "string") {
+        if (patch.defaultProvider) db.default_provider = patch.defaultProvider;
+        else delete db.default_provider;
+      }
+      if (typeof patch.displayName === "string") {
+        if (patch.displayName) db.zn_name = patch.displayName;
+        else delete db.zn_name;
+      }
       if (typeof patch.maxSteps === "number") db.max_agent_steps = Math.min(100, Math.max(1, patch.maxSteps));
       if (typeof patch.modelTimeout === "number") db.timeout = Math.min(86400000, Math.max(10000, patch.modelTimeout));
       if (typeof patch.commandTimeout === "number") db.system_timeout = Math.min(86400000, Math.max(10000, patch.commandTimeout));
@@ -793,7 +797,7 @@ function registerAgentPlugin(): void {
 
       // Ensure schema version
       db.agent_schema_version = 3;
-      fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), "utf-8");
+      await store.write();
     },
   });
 }

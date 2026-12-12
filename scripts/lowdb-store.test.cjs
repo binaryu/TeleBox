@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { openStore } = require('../src/utils/lowdbStore.ts');
+const { openStore, storeExists } = require('../src/utils/lowdbStore.ts');
 
 function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'lowdb-store-'));
@@ -143,6 +143,24 @@ test('plain snapshots survive a root replace; stale views degrade to undefined',
     const again = await openStore(file, {});
     assert.equal(again.data.a._updatedAt, 7);
     again.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('storeExists tracks uncreated, legacy .json, and migrated .jsonl stores', async () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'probe.json');
+    assert.equal(storeExists(file), false);
+    assert.equal(storeExists(':memory:'), false);
+    fs.writeFileSync(file, JSON.stringify({ ok: true }));
+    assert.equal(storeExists(file), true);
+    const db = await openStore(file, { ok: false });
+    assert.equal(db.data.ok, true);
+    assert.ok(!fs.existsSync(file));
+    assert.equal(storeExists(file), true);
+    db.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

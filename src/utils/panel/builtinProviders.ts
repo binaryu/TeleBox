@@ -5,7 +5,7 @@
 
 import fs from "fs";
 import path from "path";
-import { openStore, type Store } from "@utils/lowdbStore";
+import { openStore, storeExists, type Store } from "@utils/lowdbStore";
 import { createDirectoryInAssets } from "@utils/pathHelpers";
 import {
   getPrefixes,
@@ -185,12 +185,10 @@ function registerStatus(): void {
         createDirectoryInAssets("status"),
         "config.json",
       );
-      if (!fs.existsSync(dbPath)) return { template: "" };
+      if (!storeExists(dbPath)) return { template: "" };
       try {
-        const raw = JSON.parse(fs.readFileSync(dbPath, "utf-8")) as {
-          template?: string;
-        };
-        return { template: raw.template || "" };
+        const db = await openStore<{ template?: string }>(dbPath, {});
+        return { template: db.data.template || "" };
       } catch {
         return { template: "" };
       }
